@@ -1,6 +1,6 @@
 # Runtime compatibility matrix
 
-Checked at 2026-11-27T11:48:14.683Z for huaweicloud-devkit **v1.1.16**.
+Checked at 2026-11-30T10:16:25.433Z for huaweicloud-devkit **v1.1.17**.
 
 ## Requirements (extracted from the package)
 
