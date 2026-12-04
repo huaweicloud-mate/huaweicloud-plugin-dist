@@ -1,4 +1,4 @@
-huaweicloud-devkit **v1.1.18** runtime compatibility check found incompatibilities.
+huaweicloud-devkit **v1.1.19** runtime compatibility check found incompatibilities.
 
 | Agent | Bundled node | Verdict |
 |-------|-------------|---------|
