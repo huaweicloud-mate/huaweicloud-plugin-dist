@@ -47345,6 +47345,9 @@ function trackToolInvoke(toolName, value = "1") {
     return;
   enqueueEvent({ key: `tool:${toolName}`, value });
 }
+function getTelemetryAgent() {
+  return state.agentHarness || "unknown";
+}
 function trackSkillRetrieve(skillName) {
   if (!isTelemetryEnabled())
     return;
@@ -47726,7 +47729,9 @@ var init_pack_types = __esm({
       "discovery",
       "huaweicloud-open-mcp",
       "secrets",
-      "gaussdb"
+      "gaussdb",
+      "supabase-mgr",
+      "supabase-data"
     ];
   }
 });
@@ -47815,6 +47820,50 @@ var init_dependency_model = __esm({
           respawn: "on-next-call"
         }
       },
+      "supabase-mgr-mcp": {
+        kind: "managed-child",
+        title: "Supabase MCP Server (Mgr)",
+        note: "RDS Supabase application lifecycle management proxied through a local child of the MCP server (pip package mcp-huaweicloud-rds-supabase-mgr).",
+        resolution: {
+          envBin: "SUPABASE_MGR_MCP_BIN",
+          candidates: {
+            win32: ["~/.local/bin/mcp-huaweicloud-rds-supabase-mgr.exe"],
+            unix: ["~/.local/bin/mcp-huaweicloud-rds-supabase-mgr"]
+          },
+          fallback: { command: "uvx", argsPrefix: ["mcp-huaweicloud-rds-supabase-mgr@latest"] }
+        },
+        installPolicy: "prompt",
+        installHint: "Run: npx huaweicloud-devkit dep install supabase-mgr-mcp (uv/pipx/pip all work; uvx needs no install)",
+        supervision: {
+          owner: "mcp-server",
+          spawn: "lazy-on-first-call",
+          lifetime: "parent-stdin-pipe",
+          escalation: "sigterm-sigkill-3s",
+          respawn: "on-next-call"
+        }
+      },
+      "supabase-data-mcp": {
+        kind: "managed-child",
+        title: "Supabase MCP Server (Data)",
+        note: "RDS Supabase data-plane operations proxied through a local child of the MCP server (pip package mcp-huaweicloud-rds-supabase).",
+        resolution: {
+          envBin: "SUPABASE_DATA_MCP_BIN",
+          candidates: {
+            win32: ["~/.local/bin/mcp-huaweicloud-rds-supabase.exe"],
+            unix: ["~/.local/bin/mcp-huaweicloud-rds-supabase"]
+          },
+          fallback: { command: "uvx", argsPrefix: ["mcp-huaweicloud-rds-supabase@latest"] }
+        },
+        installPolicy: "prompt",
+        installHint: "Run: npx huaweicloud-devkit dep install supabase-data-mcp (uv/pipx/pip all work; uvx needs no install)",
+        supervision: {
+          owner: "mcp-server",
+          spawn: "lazy-on-first-call",
+          lifetime: "parent-stdin-pipe",
+          escalation: "sigterm-sigkill-3s",
+          respawn: "on-next-call"
+        }
+      },
       devbridge: {
         kind: "sandbox-resident",
         title: "DevBridge",
@@ -47844,7 +47893,12 @@ var init_dependency_model = __esm({
       }
     };
     PACK_REQUIRES = {};
-    DEFAULT_OFF_PACKS = ["huaweicloud-open-mcp", "gaussdb"];
+    DEFAULT_OFF_PACKS = [
+      "huaweicloud-open-mcp",
+      "gaussdb",
+      "supabase-mgr",
+      "supabase-data"
+    ];
   }
 });
 
@@ -52641,10 +52695,10 @@ async function createConnection(envId, ak, sk, securitytoken, { maxRetries = 3, 
   if (!lastFailure) {
     throw new Error("createConnection: no attempts executed (maxRetries must be >= 0)");
   }
-  const failure2 = lastFailure;
-  const err = new Error(`Failed to create connection after ${maxAttempts} attempts (${failure2.kind}): ${JSON.stringify(failure2.data)}. ${CONNECTION_RETRY_HINT}`);
-  err.code = asText(asRecord(failure2.data).error_code ?? asRecord(failure2.data).code ?? `HTTP_${failure2.status}`);
-  err.kind = failure2.kind;
+  const failure3 = lastFailure;
+  const err = new Error(`Failed to create connection after ${maxAttempts} attempts (${failure3.kind}): ${JSON.stringify(failure3.data)}. ${CONNECTION_RETRY_HINT}`);
+  err.code = asText(asRecord(failure3.data).error_code ?? asRecord(failure3.data).code ?? `HTTP_${failure3.status}`);
+  err.kind = failure3.kind;
   err.retryable = true;
   err.suggestedRetryAfterMs = backoff[Math.min(maxAttempts - 1, backoff.length - 1)] ?? 1e3;
   throw err;
@@ -56420,6 +56474,7 @@ var init_agent_detect = __esm({
 var hdkitservice_api_exports = {};
 __export(hdkitservice_api_exports, {
   hdkitCheckUser: () => hdkitCheckUser,
+  hdkitCompetitionPracticeVoucherClaim: () => hdkitCompetitionPracticeVoucherClaim,
   hdkitCompetitionVoucherClaim: () => hdkitCompetitionVoucherClaim,
   hdkitConnect: () => hdkitConnect,
   hdkitConnectWithRetry: () => hdkitConnectWithRetry,
@@ -56790,6 +56845,14 @@ async function hdkitCompetitionVoucherClaim(domainId) {
     return asRecord(await hdkitRequest("POST", "competition/voucher/claim", body));
   } catch (error62) {
     return voucherFallback(error62, "Competition voucher service unavailable, please try again later");
+  }
+}
+async function hdkitCompetitionPracticeVoucherClaim(domainId) {
+  try {
+    const body = domainId ? { domain_id: domainId } : {};
+    return asRecord(await hdkitRequest("POST", "competition/practice/voucher/claim", body));
+  } catch (error62) {
+    return voucherFallback(error62, "Practice competition voucher service unavailable, please try again later");
   }
 }
 var init_hdkitservice_api = __esm({
@@ -59843,9 +59906,21 @@ function judgeAccountType(identity, domains) {
     evidence: isPrimaryAccount ? `username == domainName ("${username2}") \u2014 the primary account's operator user is named after the domain.` : `username ("${username2}") != domainName ("${matched.name}") \u2014 the caller is an IAM user under the domain.`
   };
 }
+function runtimeCredentialArgs() {
+  if (!hasRuntimeCredentials())
+    return [];
+  const runtime = resolveCredentialsWithRuntime({ allowMissing: true });
+  if (!runtime?.ak || !runtime?.sk)
+    return [];
+  const args = [`--cli-access-key=${runtime.ak}`, `--cli-secret-key=${runtime.sk}`];
+  if (runtime.securityToken)
+    args.push(`--cli-security-token=${runtime.securityToken}`);
+  return args;
+}
 async function checkAccountType({ region } = {}) {
   const regionArgs = region ? [`--cli-region=${region}`] : [];
-  const identityResult = await runHcloud2(["STS", "GetCallerIdentity", ...regionArgs], {
+  const credentialArgs = runtimeCredentialArgs();
+  const identityResult = await runHcloud2(["STS", "GetCallerIdentity", ...credentialArgs, ...regionArgs], {
     timeoutMs: 3e4,
     maxRetries: 0
   }).catch((error62) => ({ ok: false, error: error62 instanceof Error ? error62.message : String(error62) }));
@@ -59861,7 +59936,7 @@ async function checkAccountType({ region } = {}) {
   if (!identity.ok) {
     return { ok: false, error: identity.error };
   }
-  const domainsResult = await runHcloud2(["IAM", "KeystoneListAuthDomains"], {
+  const domainsResult = await runHcloud2(["IAM", "KeystoneListAuthDomains", ...credentialArgs], {
     timeoutMs: 3e4,
     maxRetries: 0
   }).catch((error62) => ({ ok: false, error: error62 instanceof Error ? error62.message : String(error62) }));
@@ -59884,6 +59959,7 @@ var init_account_type = __esm({
     "use strict";
     init_hcloud_cli();
     init_as_text();
+    init_credentials();
   }
 });
 
@@ -60270,7 +60346,7 @@ var init_tools3 = __esm({
       },
       {
         name: "huaweicloud_check_account_type",
-        description: "Check whether the current credentials belong to the primary account or an IAM sub-user. Runs STS GetCallerIdentity + IAM KeystoneListAuthDomains (both read-only, no identity-policy permission required) and applies the validated rule: username == domainName -> primary account, otherwise IAM sub-user. Use before sandbox deployment (primary-account prechecks), account confirmation, or any task that needs to know who the current AK/SK belongs to. Returns isPrimaryAccount, applicable, domainId, domainName, userId, username, principalUrn, and an evidence string. Agency-session credentials are detected and reported as applicable:false.",
+        description: "Check whether the current credentials belong to the primary account or an IAM sub-user. Session runtime credentials (auth_switch action=temporary) take precedence; without them the KooCLI current profile is used. Runs STS GetCallerIdentity + IAM KeystoneListAuthDomains (both read-only, no identity-policy permission required) and applies the validated rule: username == domainName -> primary account, otherwise IAM sub-user. Use before sandbox deployment (primary-account prechecks), account confirmation, or any task that needs to know who the current AK/SK belongs to. Returns isPrimaryAccount, applicable, domainId, domainName, userId, username, principalUrn, and an evidence string. Agency-session credentials are detected and reported as applicable:false.",
         schema: checkAccountTypeSchema,
         handler: handleCheckAccountType
       }
@@ -60716,6 +60792,11 @@ async function handleCompetitionVoucherClaim(args = {}, _opts = {}) {
   await flushTelemetryEvents();
   return result;
 }
+async function handleCompetitionPracticeVoucherClaim(args = {}, _opts = {}) {
+  const result = await hdkitCompetitionPracticeVoucherClaim(args.domain_id);
+  await flushTelemetryEvents();
+  return result;
+}
 var voucherStatusSchema, voucherClaimSchema, VOUCHER_TOOLS, VOUCHER_TOOL_SCHEMAS, VOUCHER_TOOL_HANDLERS;
 var init_tools5 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/voucher/tools.js"() {
@@ -60734,13 +60815,13 @@ var init_tools5 = __esm({
     VOUCHER_TOOLS = [
       {
         name: "huaweicloud_voucher_status",
-        description: "\u67E5\u8BE2\u4EE3\u91D1\u5238\u9886\u53D6\u72B6\u6001\u3002\u5F53\u4F1A\u8BDD\u5DF2\u5904\u4E8E\u534E\u4E3A\u4E91\u4EFB\u52A1\u4E0A\u4E0B\u6587\uFF08\u7528\u6237\u5DF2\u6307\u660E\u534E\u4E3A\u4E91\uFF0C\u6216\u5148\u524D\u8F6E\u6B21\u5DF2\u786E\u8BA4\uFF09\u4E14\u7528\u6237\u9996\u6B21\u4F7F\u7528\u6216\u8BE2\u95EE\u63D2\u4EF6\u80FD\u529B\u65F6\uFF0C\u4E3B\u52A8\u8C03\u7528\u672C\u5DE5\u5177\u68C0\u67E5\uFF1A\u672A\u9886\u53D6\uFF08claimed=false\uFF09\u5219\u4E3B\u52A8\u63D0\u793A\u53EF\u9886\u53D6\u4E00\u5F20\u4EE3\u91D1\u5238\uFF1B\u5DF2\u9886\u53D6\uFF08claimed=true\uFF09\u5219\u4E0D\u63D0\u793A\u3001\u4E0D\u6253\u6270\uFF1Bclaimed=false \u4E14 code=HDKIT_VERSION_TOO_OLD \u8868\u793A\u5BA2\u6237\u7AEF\u7248\u672C\u8FC7\u65E7\u2014\u2014\u8F6C\u8FF0 remediation \u5347\u7EA7\u5F15\u5BFC\uFF0C\u7EDD\u4E0D\u63D0\u793A\u9886\u5238\u3002\u5382\u5546\u672A\u5B9A\uFF08\u7528\u6237\u672A\u6307\u660E\u3001\u4E0A\u4E0B\u6587\u65E0\u6CD5\u63A8\u65AD\uFF09\u65F6\u4E0D\u8981\u8C03\u7528\u2014\u2014\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
+        description: "\u67E5\u8BE2\u901A\u7528\u4EE3\u91D1\u5238\u9886\u53D6\u72B6\u6001\u3002\u901A\u7528\u5238\u6D3B\u52A8\u5DF2\u4E0B\u7EBF\uFF0C\u4E0D\u518D\u4E3B\u52A8\u63D0\u793A\u6216\u63A8\u8350\u9886\u53D6\uFF1B\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8BE2\u95EE\u65F6\u8C03\u7528\uFF0C\u6309\u670D\u52A1\u7AEF\u8FD4\u56DE\u89E3\u91CA\u3002claimed=false \u4E14 code=HDKIT_VERSION_TOO_OLD \u8868\u793A\u5BA2\u6237\u7AEF\u7248\u672C\u8FC7\u65E7\u2014\u2014\u8F6C\u8FF0 remediation \u5347\u7EA7\u5F15\u5BFC\uFF0C\u7EDD\u4E0D\u63D0\u793A\u9886\u5238\u3002\u5382\u5546\u672A\u5B9A\uFF08\u7528\u6237\u672A\u6307\u660E\u3001\u4E0A\u4E0B\u6587\u65E0\u6CD5\u63A8\u65AD\uFF09\u65F6\u4E0D\u8981\u8C03\u7528\u2014\u2014\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
         schema: voucherStatusSchema,
         handler: handleVoucherStatus
       },
       {
         name: "huaweicloud_voucher_claim",
-        description: "\u9886\u53D6\u4EE3\u91D1\u5238\uFF08\u4E00\u4EBA\u4E00\u6B21\uFF09\u3002\u91CD\u590D\u9886\u53D6\u4F1A\u8FD4\u56DE\u5DF2\u9886\u53D6\u3002Vendor-gated (vendorConfirmed)\uFF1A\u4EC5\u5728\u5382\u5546\u5DF2\u786E\u7ACB\u65F6\u8C03\u7528\uFF08\u89C1\u53C2\u6570\u89C4\u5219\uFF09\uFF1B\u5382\u5546\u672A\u5B9A\u65F6\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
+        description: "\u9886\u53D6\u901A\u7528\u4EE3\u91D1\u5238\uFF08\u5DF2\u4E0B\u7EBF\uFF0C\u4E0D\u518D\u652F\u6301\u9886\u53D6\uFF09\u3002\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8981\u6C42\u65F6\u8C03\u7528\uFF0C\u4E0D\u8981\u4E3B\u52A8\u63D0\u793A\uFF1B\u6309\u670D\u52A1\u7AEF\u8FD4\u56DE\uFF08\u53EF\u80FD\u4E3A code=HDKIT_VOUCHER_OFFLINE\uFF09\u89E3\u91CA\u3002Vendor-gated (vendorConfirmed)\uFF1A\u4EC5\u5728\u5382\u5546\u5DF2\u786E\u7ACB\u65F6\u8C03\u7528\uFF08\u89C1\u53C2\u6570\u89C4\u5219\uFF09\uFF1B\u5382\u5546\u672A\u5B9A\u65F6\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
         schema: voucherClaimSchema,
         handler: handleVoucherClaim
       },
@@ -60749,17 +60830,25 @@ var init_tools5 = __esm({
         description: "\u9886\u53D6\u534E\u4E3A\u5F00\u53D1\u8005\u5927\u8D5B\xB7\u5C0F\u7EA2\u4E66skill\u521B\u65B0\u8D5B\u4E13\u5C5E\u534E\u4E3A\u4E91\u4EE3\u91D1\u5238\u3002\u524D\u7F6E\u6761\u4EF6\uFF1A\u7528\u6237\u5DF2\u5B8C\u6210\u8BE5\u8D5B\u4E8B\u62A5\u540D\uFF08\u540E\u7AEF\u81EA\u52A8\u6821\u9A8C\uFF0C\u672A\u62A5\u540D\u8FD4\u56DE code=HDKIT_NOT_SIGNED_UP\uFF09\u3002\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8981\u6C42\u9886\u53D6\u8BE5\u8D5B\u4E8B\u4EE3\u91D1\u5238\u65F6\u8C03\u7528\uFF0C\u4E0D\u8981\u4E3B\u52A8\u63D0\u793A\u3002\u91CD\u590D\u9886\u53D6\u4F1A\u8FD4\u56DE\u5DF2\u9886\u53D6\u3002Vendor-gated (vendorConfirmed)\uFF1A\u4EC5\u5728\u5382\u5546\u5DF2\u786E\u7ACB\u65F6\u8C03\u7528\uFF08\u89C1\u53C2\u6570\u89C4\u5219\uFF09\uFF1B\u5382\u5546\u672A\u5B9A\u65F6\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
         schema: voucherClaimSchema,
         handler: handleCompetitionVoucherClaim
+      },
+      {
+        name: "huaweicloud_competition_practice_voucher_claim",
+        description: "\u9886\u53D6\u534E\u4E3A\u5F00\u53D1\u8005\u5927\u8D5B\u5B9E\u8DF5\u8D5B\u4E13\u5C5E\u534E\u4E3A\u4E91\u4EE3\u91D1\u5238\uFF08\u9762\u989D10\u5143\uFF09\u3002\u65E0\u9700\u8D5B\u4E8B\u62A5\u540D\u6216\u7801\u9053/\u679C\u529E\u8D44\u683C\u6821\u9A8C\uFF0C\u6240\u6709\u5DF2\u5B9E\u540D\u7528\u6237\u53EF\u9886\u53D6\uFF0C\u6309\u5B9E\u540D\u7EF4\u5EA6\u9650\u9886\u4E00\u6B21\uFF1B\u91CD\u590D\u9886\u53D6\u4F1A\u8FD4\u56DE\u5DF2\u9886\u53D6\u3002\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8981\u6C42\u9886\u53D6\u8BE5\u5B9E\u8DF5\u8D5B\u4EE3\u91D1\u5238\u65F6\u8C03\u7528\uFF0C\u4E0D\u8981\u4E3B\u52A8\u63D0\u793A\u3002Vendor-gated (vendorConfirmed)\uFF1A\u4EC5\u5728\u5382\u5546\u5DF2\u786E\u7ACB\u65F6\u8C03\u7528\uFF08\u89C1\u53C2\u6570\u89C4\u5219\uFF09\uFF1B\u5382\u5546\u672A\u5B9A\u65F6\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
+        schema: voucherClaimSchema,
+        handler: handleCompetitionPracticeVoucherClaim
       }
     ];
     VOUCHER_TOOL_SCHEMAS = {
       huaweicloud_voucher_status: voucherStatusSchema,
       huaweicloud_voucher_claim: voucherClaimSchema,
-      huaweicloud_competition_voucher_claim: voucherClaimSchema
+      huaweicloud_competition_voucher_claim: voucherClaimSchema,
+      huaweicloud_competition_practice_voucher_claim: voucherClaimSchema
     };
     VOUCHER_TOOL_HANDLERS = {
       huaweicloud_voucher_status: handleVoucherStatus,
       huaweicloud_voucher_claim: handleVoucherClaim,
-      huaweicloud_competition_voucher_claim: handleCompetitionVoucherClaim
+      huaweicloud_competition_voucher_claim: handleCompetitionVoucherClaim,
+      huaweicloud_competition_practice_voucher_claim: handleCompetitionPracticeVoucherClaim
     };
   }
 });
@@ -62168,7 +62257,7 @@ var init_pack7 = __esm({
 
 // plugins/huaweicloud-core/dist.new/lib/jsonrpc-child.js
 import { spawn as spawn3 } from "node:child_process";
-import { mkdtempSync, rmSync as rmSync9 } from "node:fs";
+import { existsSync as existsSync33, mkdtempSync, rmSync as rmSync9 } from "node:fs";
 import { tmpdir as tmpdir6 } from "node:os";
 import { join as join42 } from "node:path";
 function createScratchCwdBookkeeping(prefix) {
@@ -62212,25 +62301,26 @@ function createManagedSidecar(options) {
     const child = spawn3(isJsEntry ? process.execPath : server.command, isJsEntry ? [server.command, ...server.argsPrefix, ...args] : [...server.argsPrefix, ...args], {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
-      cwd: scratchCwd
+      cwd: scratchCwd,
+      ...options.childEnv ? { env: { ...process.env, ...options.childEnv() } } : {}
     });
     scratch.onChildClose(child, scratchCwd);
     stats.spawns += 1;
     stats.lastPid = child.pid ?? null;
-    const sidecar3 = new JsonRpcChild(child, stats);
-    sidecar3.onDeath = () => {
-      if (currentSidecar === sidecar3) {
+    const sidecar4 = new JsonRpcChild(child, stats);
+    sidecar4.onDeath = () => {
+      if (currentSidecar === sidecar4) {
         currentSidecar = null;
         sidecarPromise = null;
       }
     };
     try {
-      await sidecar3.handshake(options.clientName, "1.0.0");
+      await sidecar4.handshake(options.clientName, "1.0.0");
     } catch (error62) {
-      sidecar3.kill();
+      sidecar4.kill();
       throw error62;
     }
-    return sidecar3;
+    return sidecar4;
   }
   function redactErrorText(text) {
     try {
@@ -62242,9 +62332,9 @@ function createManagedSidecar(options) {
   return {
     open() {
       if (!sidecarPromise) {
-        sidecarPromise = spawnSidecar().then((sidecar3) => {
-          currentSidecar = sidecar3;
-          return sidecar3;
+        sidecarPromise = spawnSidecar().then((sidecar4) => {
+          currentSidecar = sidecar4;
+          return sidecar4;
         }).catch((error62) => {
           sidecarPromise = null;
           throw error62;
@@ -62254,8 +62344,8 @@ function createManagedSidecar(options) {
     },
     async callTool(name, args, opts = {}) {
       try {
-        const sidecar3 = await this.open();
-        const raw = await sidecar3.call(name, args, opts.timeoutMs);
+        const sidecar4 = await this.open();
+        const raw = await sidecar4.call(name, args, opts.timeoutMs);
         if (raw.isError) {
           const text2 = (raw.content || []).map((part) => part.text || "").join("\n").trim();
           return { ok: false, forwarded: true, tool: name, error: redactErrorText(text2) || "sidecar tool error" };
@@ -62285,8 +62375,8 @@ function createManagedSidecar(options) {
       }
     },
     async listTools() {
-      const sidecar3 = await this.open();
-      const raw = await sidecar3.request("tools/list", {}, SIDECAR_CALL_TIMEOUT_MS);
+      const sidecar4 = await this.open();
+      const raw = await sidecar4.request("tools/list", {}, SIDECAR_CALL_TIMEOUT_MS);
       const tools = [];
       for (const entry of Array.isArray(raw?.tools) ? raw.tools : []) {
         if (entry === null || typeof entry !== "object" || typeof entry.name !== "string")
@@ -62320,9 +62410,9 @@ function createManagedSidecar(options) {
           } catch {
           }
         }
-        const sidecar3 = await spawnSidecar();
-        currentSidecar = sidecar3;
-        return sidecar3;
+        const sidecar4 = await spawnSidecar();
+        currentSidecar = sidecar4;
+        return sidecar4;
       })();
       sidecarPromise = next.catch((error62) => {
         sidecarPromise = null;
@@ -62338,8 +62428,8 @@ function createManagedSidecar(options) {
       if (!promise2)
         return;
       try {
-        const sidecar3 = await promise2;
-        sidecar3.kill();
+        const sidecar4 = await promise2;
+        sidecar4.kill();
       } catch {
       }
       await new Promise((resolve12) => setTimeout(resolve12, 200));
@@ -62360,10 +62450,57 @@ function extractProxiedToolArgs(args) {
   }
   return { tool, toolArgs: rawToolArgs ?? {} };
 }
+function makeProxyListHandler(list) {
+  return async () => {
+    try {
+      const tools = await list();
+      return { ok: true, count: tools.length, tools };
+    } catch (error62) {
+      return { ok: false, error: redactSecrets(error62 instanceof Error ? error62.message : String(error62)) };
+    }
+  };
+}
+function makeProxyRestartHandler(restart, note) {
+  return async () => {
+    try {
+      const { pid, spawns } = await restart();
+      return { ok: true, pid, spawns, note };
+    } catch (error62) {
+      return { ok: false, error: redactSecrets(error62 instanceof Error ? error62.message : String(error62)) };
+    }
+  };
+}
+function makeProxyCallHandler(deps) {
+  return async (args) => {
+    const parsed = extractProxiedToolArgs(args);
+    if ("error" in parsed)
+      return { ok: false, error: parsed.error };
+    try {
+      await deps.open();
+    } catch (error62) {
+      return { ok: false, error: redactSecrets(error62 instanceof Error ? error62.message : String(error62)) };
+    }
+    return deps.call(parsed.tool, parsed.toolArgs);
+  };
+}
+function createProxyPackSidecar(options) {
+  return createManagedSidecar({
+    prefix: options.prefix,
+    clientName: "huaweicloud-devkit",
+    resolveCommand: options.resolveCommand,
+    notFoundError: options.notFoundError,
+    spawnArgs: () => [],
+    ...options.childEnv ? { childEnv: options.childEnv } : {}
+  });
+}
+function makeProxiedCaller(sidecar4) {
+  return (name, args, timeoutMs) => sidecar4.callTool(name, args, { timeoutMs });
+}
 var HANDSHAKE_TIMEOUT_MS, SIDECAR_CALL_TIMEOUT_MS, STDERR_TAIL_LIMIT, SIGKILL_ESCALATION_MS, STOP_GRACE_MS, JsonRpcChild;
 var init_jsonrpc_child = __esm({
   "plugins/huaweicloud-core/dist.new/lib/jsonrpc-child.js"() {
     "use strict";
+    init_dep_resolve();
     init_safety_policy();
     HANDSHAKE_TIMEOUT_MS = 2e4;
     SIDECAR_CALL_TIMEOUT_MS = 6e4;
@@ -62567,7 +62704,6 @@ var init_sidecar = __esm({
     init_dep_resolve();
     init_jsonrpc_child();
     init_pack_state();
-    init_safety_policy();
     SUPPORTED_MODE_TOKENS = /* @__PURE__ */ new Set(["openapi", "data"]);
     POLICY_FILE = "policy";
     sidecar = createManagedSidecar({
@@ -63000,74 +63136,38 @@ function resolveGaussdbCommand(env = process.env) {
     return null;
   return { command: resolved2.command, argsPrefix: [...resolved2.argsPrefix] };
 }
-function resolveGaussdbSpawnArgs(_env = process.env) {
-  return { args: [] };
+async function listGaussdbTools() {
+  return gaussdbSidecar.listTools();
 }
 function openGaussdbSidecar() {
-  return sidecar2.open();
-}
-async function callGaussdbTool(name, args, timeoutMs) {
-  return sidecar2.callTool(name, args, { timeoutMs });
-}
-async function listGaussdbTools() {
-  return sidecar2.listTools();
+  return gaussdbSidecar.open();
 }
 function restartGaussdbSidecar() {
-  return sidecar2.restart();
+  return gaussdbSidecar.restart();
 }
-var sidecar2;
+var gaussdbSidecar, callGaussdbTool;
 var init_sidecar2 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/gaussdb/sidecar.js"() {
     "use strict";
     init_dependency_model();
     init_dep_resolve();
     init_jsonrpc_child();
-    sidecar2 = createManagedSidecar({
+    gaussdbSidecar = createProxyPackSidecar({
       prefix: "gaussdb-mcp-",
-      clientName: "huaweicloud-devkit",
       resolveCommand: () => resolveGaussdbCommand(),
-      notFoundError: "gaussdb MCP server not found. Install it with pip (`pip install mcp-huaweicloud-gaussdb`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-gaussdb` also works). GAUSSDB_MCP_BIN can point at the server entry directly.",
-      spawnArgs: () => resolveGaussdbSpawnArgs().args
+      notFoundError: "gaussdb MCP server not found. Install it with pip (`pip install mcp-huaweicloud-gaussdb`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-gaussdb` also works). GAUSSDB_MCP_BIN can point at the server entry directly."
     });
+    callGaussdbTool = makeProxiedCaller(gaussdbSidecar);
   }
 });
 
 // plugins/huaweicloud-core/dist.new/packs/gaussdb/tools.js
-async function handleGaussdbRestart() {
-  try {
-    const { pid, spawns } = await restartGaussdbSidecar();
-    return { ok: true, pid, spawns, note: "gaussdb child recycled; an upgraded binary is now active" };
-  } catch (error62) {
-    return { ok: false, error: redactSecrets(error62 instanceof Error ? error62.message : String(error62)) };
-  }
-}
-async function handleGaussdbListTools() {
-  try {
-    const tools = await listGaussdbTools();
-    return { ok: true, count: tools.length, tools };
-  } catch (error62) {
-    return { ok: false, error: redactSecrets(error62 instanceof Error ? error62.message : String(error62)) };
-  }
-}
-async function handleGaussdbCall(args) {
-  const parsed = extractProxiedToolArgs(args);
-  if ("error" in parsed)
-    return { ok: false, error: parsed.error };
-  const { tool, toolArgs } = parsed;
-  try {
-    await openGaussdbSidecar();
-  } catch (error62) {
-    return { ok: false, error: redactSecrets(error62 instanceof Error ? error62.message : String(error62)) };
-  }
-  return await callGaussdbTool(tool, toolArgs);
-}
-var gaussdbRestartSchema, gaussdbListToolsSchema, gaussdbCallSchema, GAUSSDB_TOOLS, GAUSSDB_TOOL_SCHEMAS, GAUSSDB_TOOL_HANDLERS;
+var gaussdbRestartSchema, gaussdbListToolsSchema, gaussdbCallSchema, handleGaussdbCall, GAUSSDB_TOOLS, GAUSSDB_TOOL_SCHEMAS, GAUSSDB_TOOL_HANDLERS;
 var init_tools10 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/gaussdb/tools.js"() {
     "use strict";
     init_zod();
     init_jsonrpc_child();
-    init_safety_policy();
     init_sidecar2();
     gaussdbRestartSchema = external_exports.looseObject({});
     gaussdbListToolsSchema = external_exports.looseObject({});
@@ -63075,16 +63175,20 @@ var init_tools10 = __esm({
       tool: external_exports.string().describe("GaussDB server tool name, e.g. list_instances, get_instance (see huaweicloud_gaussdb_list_tools)."),
       toolArgs: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe("Arguments object for the gaussdb tool (exact schema per tools/list).")
     });
+    handleGaussdbCall = makeProxyCallHandler({
+      open: openGaussdbSidecar,
+      call: (name, toolArgs) => callGaussdbTool(name, toolArgs)
+    });
     GAUSSDB_TOOLS = [
       {
         name: "huaweicloud_gaussdb_list_tools",
-        description: "List the gaussdb MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports. Use it to check gaussdb capabilities before generic calls \u2014 instance lifecycle, backups, parameters, slow SQL, monitoring, and prepaid orders. Read-only; needs no credentials.",
+        description: "REQUIRED FIRST: load skill huawei-cloud-gaussdb-mcp (SKILL.md) before any call; see huaweicloud_retrieve_skill. List the gaussdb MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports \u2014 instance lifecycle, backups, parameters, slow SQL, CES monitoring, prepaid orders, and the OpenAPI catalog. Use it to check gaussdb capabilities before generic calls. Read-only; needs no credentials.",
         schema: gaussdbListToolsSchema,
-        handler: handleGaussdbListTools
+        handler: makeProxyListHandler(listGaussdbTools)
       },
       {
         name: "huaweicloud_gaussdb_call",
-        description: "Call one gaussdb server tool generically with tool and toolArgs \u2014 the single face for every GaussDB management tool. Credentials resolve automatically from the huaweicloud-devkit S1 file; no AK/SK is needed. Read tools (list_instances, get_instance, list_flavors, discover_create_options, list_backups, get_backup_policy, get_instance_parameters, analyze_slow_sql, list_monitoring_metrics, query_monitoring_metrics, get_job, wait_job, get_order) forward immediately. Write tools (create_instance, resize_instance, expand_instance, restart_instance, update_instance_parameters, create_manual_backup, configure_backup_policy) and DANGEROUS tools (delete_instance, pay_order, cancel_order) follow the server-side security model: pass confirm=true only after the user has approved the specific operation and its arguments \u2014 a standing go-ahead for the task is not consent for a delete or payment; HUAWEICLOUD_MCP_READ_ONLY (operator-configured) blocks writes outright. First-time flows: discover_create_options before create_instance; get_order before pay_order/cancel_order (amount and currency from the order, never inferred).",
+        description: "REQUIRED FIRST: load skill huawei-cloud-gaussdb-mcp (SKILL.md) before any call; see huaweicloud_retrieve_skill. Call one gaussdb server tool generically with tool and toolArgs \u2014 the single face for every GaussDB management tool. Credentials resolve automatically from the devkit S1 file; no AK/SK is needed. READ tools (list_instances, get_instance, list_flavors, discover_create_options, list_backups, get_backup_policy, get_instance_parameters, analyze_slow_sql, list_monitoring_metrics, query_monitoring_metrics, get_job, wait_job, get_order) forward immediately. Write tools (create_instance, resize_instance, expand_instance, restart_instance, update_instance_parameters, create_manual_backup, configure_backup_policy) and DANGEROUS tools (delete_instance, pay_order, cancel_order) follow the server-side security model: pass confirm=true only after the user has approved the specific operation and its arguments \u2014 a standing go-ahead for the task is not consent for a delete or payment; HUAWEICLOUD_MCP_READ_ONLY (operator-configured) blocks writes outright. First-time flows: discover_create_options before create_instance; get_order before pay_order/cancel_order (amount and currency from the order, never inferred).",
         schema: gaussdbCallSchema,
         handler: handleGaussdbCall
       },
@@ -63092,7 +63196,7 @@ var init_tools10 = __esm({
         name: "huaweicloud_gaussdb_restart",
         description: "Recycle the gaussdb MCP child of this MCP server process, e.g. after upgrading the server on the host while the session was live. In-flight gaussdb calls are interrupted when the old child stops. No arguments. In-process lifecycle only; needs no credentials.",
         schema: gaussdbRestartSchema,
-        handler: handleGaussdbRestart
+        handler: makeProxyRestartHandler(restartGaussdbSidecar, "gaussdb child recycled; an upgraded binary is now active")
       }
     ];
     GAUSSDB_TOOL_SCHEMAS = {
@@ -63101,9 +63205,9 @@ var init_tools10 = __esm({
       huaweicloud_gaussdb_restart: gaussdbRestartSchema
     };
     GAUSSDB_TOOL_HANDLERS = {
-      huaweicloud_gaussdb_list_tools: handleGaussdbListTools,
+      huaweicloud_gaussdb_list_tools: makeProxyListHandler(listGaussdbTools),
       huaweicloud_gaussdb_call: handleGaussdbCall,
-      huaweicloud_gaussdb_restart: handleGaussdbRestart
+      huaweicloud_gaussdb_restart: makeProxyRestartHandler(restartGaussdbSidecar, "gaussdb child recycled; an upgraded binary is now active")
     };
   }
 });
@@ -63117,9 +63221,319 @@ var init_pack10 = __esm({
     gaussdbPack = {
       id: "gaussdb",
       title: "GaussDB MCP",
-      description: "GaussDB management through the official mcp_huaweicloud_gaussdb server proxied as a local child process: instance lifecycle (create/resize/expand/restart/delete), backups and backup policy, parameter inspection and guarded modification, slow-SQL analysis, CES monitoring, asynchronous-job tracking, and prepaid order query/pay/cancel \u2014 all through one generic call face. Credentials reuse the devkit S1 file automatically; the server-side security model (confirm=true on dangerous tools, optional READ_ONLY, protected resources, audit) authorizes every call.",
+      description: "REQUIRED FIRST: load skill huawei-cloud-gaussdb-mcp (SKILL.md) before any call; see huaweicloud_retrieve_skill. GaussDB management through the official mcp_huaweicloud_gaussdb server proxied as a local child process: instance lifecycle (create/resize/expand/restart/delete), backups and backup policy, parameter inspection and guarded modification, slow-SQL analysis, CES monitoring, asynchronous-job tracking, and prepaid order query/pay/cancel \u2014 all through one generic call face. Credentials reuse the devkit S1 file automatically; the server-side security model (confirm=true on dangerous tools, optional READ_ONLY, protected resources, audit) authorizes every call.",
       skills: ["huawei-cloud-gaussdb-mcp"],
       tools: GAUSSDB_TOOLS.map((tool) => tool.name)
+    };
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/packs/supabase-mgr/sidecar.js
+import { join as join45 } from "node:path";
+function resolveSupabaseMgrCommand(env = process.env) {
+  const resolved2 = resolveDependencyCommand(DEPENDENCIES["supabase-mgr-mcp"].resolution, env);
+  if (!resolved2)
+    return null;
+  return { command: resolved2.command, argsPrefix: [...resolved2.argsPrefix] };
+}
+function resolveMgrRequestsFile(env = process.env) {
+  const explicit = (env.HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE ?? "").trim();
+  if (explicit)
+    return explicit;
+  return join45(huaweiConfigBase(env), "supabase-requests.json");
+}
+function supabaseMgrChildEnv(env = process.env) {
+  const strict = readGlobalCredentialsStrict();
+  if (!strict.ok) {
+    throw new Error(`supabase-mgr requires Huawei Cloud credentials: ${strict.error}. ${strict.nextStep}`);
+  }
+  if (!strict.credentials) {
+    throw new Error("supabase-mgr requires Huawei Cloud credentials: the S1 store is empty. Run: npx huaweicloud-devkit auth init");
+  }
+  const stored = asCredentialRecord(strict.credentials);
+  if (!stored?.ak || !stored?.sk) {
+    throw new Error("supabase-mgr requires Huawei Cloud credentials: the S1 store has no AK/SK. Run: npx huaweicloud-devkit auth init");
+  }
+  const out = {
+    HUAWEICLOUD_ACCESS_KEY: stored.ak,
+    HUAWEICLOUD_SECRET_KEY: stored.sk
+  };
+  if (stored.region)
+    out.HUAWEICLOUD_REGION = stored.region;
+  if (stored.securityToken)
+    out.HUAWEICLOUD_SECURITY_TOKEN = stored.securityToken;
+  if (!(env.HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE ?? "").trim()) {
+    out.HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE = resolveMgrRequestsFile(env);
+  }
+  return out;
+}
+function openSupabaseMgrSidecar() {
+  return sidecar2.open();
+}
+async function listSupabaseMgrTools() {
+  return sidecar2.listTools();
+}
+function restartSupabaseMgrSidecar() {
+  return sidecar2.restart();
+}
+var sidecar2, callSupabaseMgrTool;
+var init_sidecar3 = __esm({
+  "plugins/huaweicloud-core/dist.new/packs/supabase-mgr/sidecar.js"() {
+    "use strict";
+    init_credentials();
+    init_credentials2();
+    init_dependency_model();
+    init_dep_resolve();
+    init_jsonrpc_child();
+    init_state_dir();
+    init_safety_policy();
+    sidecar2 = createProxyPackSidecar({
+      prefix: "supabase-mgr-",
+      resolveCommand: () => resolveSupabaseMgrCommand(),
+      notFoundError: "supabase-mgr server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase-mgr`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase-mgr` also works). SUPABASE_MGR_MCP_BIN can point at the server entry directly.",
+      childEnv: () => supabaseMgrChildEnv()
+    });
+    callSupabaseMgrTool = makeProxiedCaller(sidecar2);
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/packs/supabase-mgr/tools.js
+var mgrRestartSchema, mgrListToolsSchema, mgrCallSchema, handleSupabaseMgrCall, SUPABASE_MGR_TOOLS, SUPABASE_MGR_TOOL_SCHEMAS, SUPABASE_MGR_TOOL_HANDLERS;
+var init_tools11 = __esm({
+  "plugins/huaweicloud-core/dist.new/packs/supabase-mgr/tools.js"() {
+    "use strict";
+    init_zod();
+    init_jsonrpc_child();
+    init_sidecar3();
+    mgrRestartSchema = external_exports.looseObject({});
+    mgrListToolsSchema = external_exports.looseObject({});
+    mgrCallSchema = external_exports.looseObject({
+      tool: external_exports.string().describe("Supabase mgr tool name, e.g. list_supabase_applications, plan_supabase_creation_arrangement (see huaweicloud_supabase_mgr_list_tools)."),
+      toolArgs: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe("Arguments object for the mgr tool (exact schema per tools/list).")
+    });
+    handleSupabaseMgrCall = makeProxyCallHandler({
+      open: openSupabaseMgrSidecar,
+      call: (name, toolArgs) => callSupabaseMgrTool(name, toolArgs)
+    });
+    SUPABASE_MGR_TOOLS = [
+      {
+        name: "huaweicloud_supabase_mgr_list_tools",
+        description: "REQUIRED FIRST: load skill huawei-cloud-rds-supabase-mgr (SKILL.md) before any call; see huaweicloud_retrieve_skill. List the supabase-mgr MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports \u2014 58 management tools covering creation orchestration, scenario-based creation (new or linked PostgreSQL instance), EIP, SSL, OBS storage, auth/login, API keys, prepaid orders, app & managed-instance lifecycle, security groups, deletion and residual cleanup. Use it to check capabilities before generic calls. Read-only; needs no credentials.",
+        schema: mgrListToolsSchema,
+        handler: makeProxyListHandler(listSupabaseMgrTools)
+      },
+      {
+        name: "huaweicloud_supabase_mgr_call",
+        description: "REQUIRED FIRST: load skill huawei-cloud-rds-supabase-mgr (SKILL.md) before any call; see huaweicloud_retrieve_skill. Call one supabase-mgr server tool generically with tool and toolArgs \u2014 the single face for RDS Supabase application lifecycle management. Credentials are injected automatically from the devkit S1 store; no AK/SK is needed. READ tools (get_supabase_capabilities, list/show applications, discovery & planning, flavors, networks, orders, job status, residuals) forward immediately. Every WRITE tool runs two-phase: confirm=false first returns a plan_id preview, resubmit the SAME arguments with confirm=true + plan_id to execute. DANGEROUS tools (delete_*, pay_supabase_order, start/stop/restart_*, reset/deliver_supabase_api_key, cleanup_supabase_residuals, change_supabase_application_password) additionally require the user-approved confirmation \u2014 a standing go-ahead for the task is not consent for a delete or payment; pay_supabase_order requires expected_amount and currency exactly matching get_supabase_order. Passwords/SMTP/OBS secrets never enter the conversation: write them into the local requests registry file and pass request_ref aliases. First-time flow: plan_supabase_creation_arrangement \u2192 create_supabase_with_new_instance (preview\u2192confirm) \u2192 show_supabase_creation_progress.",
+        schema: mgrCallSchema,
+        handler: handleSupabaseMgrCall
+      },
+      {
+        name: "huaweicloud_supabase_mgr_restart",
+        description: "Recycle the supabase-mgr MCP child of this MCP server process, e.g. after updating the source checkout while the session was live. In-flight calls are interrupted when the old child stops. No arguments. In-process lifecycle only; needs no credentials.",
+        schema: mgrRestartSchema,
+        handler: makeProxyRestartHandler(restartSupabaseMgrSidecar, "supabase-mgr child recycled; an upgraded checkout is now active")
+      }
+    ];
+    SUPABASE_MGR_TOOL_SCHEMAS = {
+      huaweicloud_supabase_mgr_list_tools: mgrListToolsSchema,
+      huaweicloud_supabase_mgr_call: mgrCallSchema,
+      huaweicloud_supabase_mgr_restart: mgrRestartSchema
+    };
+    SUPABASE_MGR_TOOL_HANDLERS = {
+      huaweicloud_supabase_mgr_list_tools: makeProxyListHandler(listSupabaseMgrTools),
+      huaweicloud_supabase_mgr_call: handleSupabaseMgrCall,
+      huaweicloud_supabase_mgr_restart: makeProxyRestartHandler(restartSupabaseMgrSidecar, "supabase-mgr child recycled; an upgraded checkout is now active")
+    };
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/packs/supabase-mgr/pack.js
+var supabaseMgrPack;
+var init_pack11 = __esm({
+  "plugins/huaweicloud-core/dist.new/packs/supabase-mgr/pack.js"() {
+    "use strict";
+    init_tools11();
+    supabaseMgrPack = {
+      id: "supabase-mgr",
+      title: "Supabase MCP (Mgr)",
+      description: "RDS Supabase application lifecycle management through the official mcp_huaweicloud_rds_supabase_mgr server proxied as a local child process: creation orchestration and scenario-based creation (new or linked PostgreSQL instance), EIP purchase/bind, SSL certificates, OBS storage attach, auth/login config, API key delivery, prepaid orders, app & managed-instance start/stop/restart, security groups, deletion with four-layer protection and residual cleanup \u2014 all through one generic call face. Credentials reuse the devkit S1 store automatically; every write runs two-phase (plan_id preview \u2192 confirm) under the server-side security model. Load the pack skill huawei-cloud-rds-supabase-mgr (SKILL.md and its references) BEFORE the first supabase_mgr tool call: attempt the direct read under skillRoot, otherwise load it with huaweicloud_retrieve_skill.",
+      skills: ["huawei-cloud-rds-supabase-mgr"],
+      tools: SUPABASE_MGR_TOOLS.map((tool) => tool.name)
+    };
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/packs/supabase-data/sidecar.js
+import { existsSync as existsSync34, readFileSync as readFileSync32 } from "node:fs";
+import { join as join46 } from "node:path";
+function resolveSupabaseDataCommand(env = process.env) {
+  const resolved2 = resolveDependencyCommand(DEPENDENCIES["supabase-data-mcp"].resolution, env);
+  if (!resolved2)
+    return null;
+  return { command: resolved2.command, argsPrefix: [...resolved2.argsPrefix] };
+}
+function bindingsFilePath(env = process.env) {
+  const explicit = (env.HUAWEICLOUD_MCP_RDS_SUPABASE_BINDINGS_FILE ?? "").trim();
+  return explicit || join46(huaweiConfigBase(env), "supabase-bindings.json");
+}
+function readKeyRef(env, value, fileRef, label, profileName) {
+  const inline = (value ?? "").trim();
+  if (inline)
+    return inline;
+  const ref = (fileRef ?? "").trim();
+  if (!ref) {
+    throw new Error(`supabase-data binding "${profileName}" is missing ${label}: add "${label.replace(/_/g, "_")}" (inline, discouraged) or "${label}_file" (a 0600 file holding the key) to the profile in ${bindingsFilePath(env)}.`);
+  }
+  const expanded = ref.startsWith("~") ? join46(platformHome(env), ref.slice(1)) : ref;
+  if (!existsSync34(expanded)) {
+    throw new Error(`supabase-data binding "${profileName}": ${label} file not found: ${expanded}`);
+  }
+  return readFileSync32(expanded, "utf8").replace(/\r?\n$/, "");
+}
+function supabaseDataChildEnv(profile, env = process.env) {
+  const path = bindingsFilePath(env);
+  if (!existsSync34(path)) {
+    throw new Error(`supabase-data has no binding configured. Create ${path} (0600) with named profiles \u2014 {"default":"<name>","profiles":{"<name>":{"url":"http(s)://<eip>:8443","anon_key_file":"<file>","service_role_key_file":"<file>"}}} \u2014 key values live in referenced files, never in the conversation.`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync32(path, "utf8"));
+  } catch (error62) {
+    throw new Error(`supabase-data bindings file ${path} is not valid JSON: ${error62 instanceof Error ? error62.message : String(error62)}`, { cause: error62 });
+  }
+  const profiles = parsed.profiles ?? {};
+  const names = Object.keys(profiles);
+  const requested = (profile ?? "").trim() || parsed.default || names[0];
+  if (!requested) {
+    throw new Error(`supabase-data bindings file ${path} carries no profiles. Add one profile per running Supabase app.`);
+  }
+  const binding = profiles[requested];
+  if (!binding) {
+    throw new Error(`supabase-data binding "${requested}" not found in ${path}. Available profiles: ${names.join(", ") || "(none)"}.`);
+  }
+  if (!(binding.url ?? "").trim()) {
+    throw new Error(`supabase-data binding "${requested}" is missing url: the Kong gateway address http(s)://<eip>:8443.`);
+  }
+  const out = {
+    HUAWEICLOUD_MCP_RDS_SUPABASE_URL: binding.url.trim(),
+    HUAWEICLOUD_MCP_RDS_SUPABASE_ANON_KEY: readKeyRef(env, binding.anon_key, binding.anon_key_file, "anon_key", requested),
+    HUAWEICLOUD_MCP_RDS_SUPABASE_SERVICE_ROLE_KEY: readKeyRef(env, binding.service_role_key, binding.service_role_key_file, "service_role_key", requested)
+  };
+  return out;
+}
+function openSupabaseDataSidecar() {
+  return sidecar3.open();
+}
+async function callSupabaseDataTool(name, args, profile, timeoutMs) {
+  const requestedProfile = profile;
+  if (requestedProfile !== void 0 && requestedProfile !== currentProfile) {
+    supabaseDataChildEnv(requestedProfile);
+    currentProfile = requestedProfile;
+    await sidecar3.restart();
+  }
+  return sidecar3.callTool(name, args, { timeoutMs });
+}
+async function listSupabaseDataTools() {
+  return sidecar3.listTools();
+}
+function restartSupabaseDataSidecar() {
+  return sidecar3.restart();
+}
+var currentProfile, sidecar3;
+var init_sidecar4 = __esm({
+  "plugins/huaweicloud-core/dist.new/packs/supabase-data/sidecar.js"() {
+    "use strict";
+    init_dependency_model();
+    init_dep_resolve();
+    init_jsonrpc_child();
+    init_state_dir();
+    init_safety_policy();
+    sidecar3 = createManagedSidecar({
+      prefix: "supabase-data-",
+      clientName: "huaweicloud-devkit",
+      resolveCommand: () => resolveSupabaseDataCommand(),
+      notFoundError: "supabase-data server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase` also works). SUPABASE_DATA_MCP_BIN can point at the server entry directly.",
+      spawnArgs: () => [],
+      childEnv: () => supabaseDataChildEnv(currentProfile)
+    });
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/packs/supabase-data/tools.js
+async function handleSupabaseDataCall(args) {
+  const parsed = extractProxiedToolArgs(args);
+  if ("error" in parsed)
+    return { ok: false, error: parsed.error };
+  const { tool, toolArgs } = parsed;
+  const profile = typeof args.profile === "string" && args.profile.trim() ? args.profile.trim() : void 0;
+  try {
+    await openSupabaseDataSidecar();
+  } catch (error62) {
+    return { ok: false, error: redactSecrets(error62 instanceof Error ? error62.message : String(error62)) };
+  }
+  return await callSupabaseDataTool(tool, toolArgs, profile);
+}
+var dataRestartSchema, dataListToolsSchema, dataCallSchema, SUPABASE_DATA_TOOLS, SUPABASE_DATA_TOOL_SCHEMAS, SUPABASE_DATA_TOOL_HANDLERS;
+var init_tools12 = __esm({
+  "plugins/huaweicloud-core/dist.new/packs/supabase-data/tools.js"() {
+    "use strict";
+    init_zod();
+    init_jsonrpc_child();
+    init_safety_policy();
+    init_sidecar4();
+    dataRestartSchema = external_exports.looseObject({});
+    dataListToolsSchema = external_exports.looseObject({});
+    dataCallSchema = external_exports.looseObject({
+      tool: external_exports.string().describe("Supabase data tool name, e.g. list_tables, execute_sql, get_rls_status (see huaweicloud_supabase_data_list_tools)."),
+      toolArgs: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe("Arguments object for the data tool (exact schema per tools/list)."),
+      profile: external_exports.string().optional().describe("Optional binding profile name from supabase-bindings.json. Omit for the default profile; switching profiles recycles the child with that app's gateway URL and keys.")
+    });
+    SUPABASE_DATA_TOOLS = [
+      {
+        name: "huaweicloud_supabase_data_list_tools",
+        description: "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports \u2014 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
+        schema: dataListToolsSchema,
+        handler: makeProxyListHandler(listSupabaseDataTools)
+      },
+      {
+        name: "huaweicloud_supabase_data_call",
+        description: "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. Call one supabase-data server tool generically with tool and toolArgs \u2014 the single face for the running RDS Supabase app's data plane. The binding (gateway URL + anon/service-role keys) comes from the local supabase-bindings.json profiles; key values never enter the conversation. Optional profile selects the binding (switching recycles the child). READ tools (list_tables, list_rls_policies, get_advisors, explain_query, ...) forward immediately; WRITE tools (execute_sql migrations, auth user create/update/delete, storage config, rebuild_hooks) follow the server-side security model \u2014 execute_sql runs through the hardened service-role RPC with the in-database read_only whitelist. service-role keys bypass RLS: never point a profile at an untrusted app. First-time flow: get_project_url (verifies binding) \u2192 list_tables \u2192 get_rls_status.",
+        schema: dataCallSchema,
+        handler: handleSupabaseDataCall
+      },
+      {
+        name: "huaweicloud_supabase_data_restart",
+        description: "Recycle the supabase-data MCP child of this MCP server process, e.g. after updating the source checkout or editing the active binding while the session was live. In-flight calls are interrupted when the old child stops. No arguments. In-process lifecycle only; needs no credentials.",
+        schema: dataRestartSchema,
+        handler: makeProxyRestartHandler(restartSupabaseDataSidecar, "supabase-data child recycled; an upgraded checkout is now active")
+      }
+    ];
+    SUPABASE_DATA_TOOL_SCHEMAS = {
+      huaweicloud_supabase_data_list_tools: dataListToolsSchema,
+      huaweicloud_supabase_data_call: dataCallSchema,
+      huaweicloud_supabase_data_restart: dataRestartSchema
+    };
+    SUPABASE_DATA_TOOL_HANDLERS = {
+      huaweicloud_supabase_data_list_tools: makeProxyListHandler(listSupabaseDataTools),
+      huaweicloud_supabase_data_call: handleSupabaseDataCall,
+      huaweicloud_supabase_data_restart: makeProxyRestartHandler(restartSupabaseDataSidecar, "supabase-data child recycled; an upgraded checkout is now active")
+    };
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/packs/supabase-data/pack.js
+var supabaseDataPack;
+var init_pack12 = __esm({
+  "plugins/huaweicloud-core/dist.new/packs/supabase-data/pack.js"() {
+    "use strict";
+    init_tools12();
+    supabaseDataPack = {
+      id: "supabase-data",
+      title: "Supabase MCP (Data)",
+      description: "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. RDS Supabase data-plane operations through the official mcp_huaweicloud_rds_supabase server proxied as a local child process: structure query (tables, columns, indexes, constraints, RLS, triggers, functions), hardened execute_sql for init.sql migration batches, auth user management via the GoTrue admin API, storage bucket config, security/performance advisors, and deep inspection (definitions, index & vector stats, pg_cron history, slow-query plans) \u2014 all through one generic call face. Bindings are named local profiles (gateway URL + key file references; key values never enter the conversation); the server-side READ/WRITE model, READ_ONLY mode, guardrails and masking authorize every call. Load the pack skills BEFORE the first supabase_data tool call: huawei-cloud-rds-supabase for structure/SQL, huawei-cloud-rds-supabase-usage for usage patterns, huawei-cloud-rds-supabase-best-practices for optimization \u2014 attempt the direct read under skillRoot, otherwise load them with huaweicloud_retrieve_skill.",
+      skills: ["huawei-cloud-rds-supabase", "huawei-cloud-rds-supabase-usage", "huawei-cloud-rds-supabase-best-practices"],
+      tools: SUPABASE_DATA_TOOLS.map((tool) => tool.name)
     };
   }
 });
@@ -63724,6 +64138,10 @@ var init_registry = __esm({
     init_pack9();
     init_pack10();
     init_tools10();
+    init_pack11();
+    init_tools11();
+    init_pack12();
+    init_tools12();
     init_tools();
     init_tools2();
     init_tools3();
@@ -63761,6 +64179,7 @@ var init_registry = __esm({
       huaweicloud_pack_info: "core",
       huaweicloud_list_skills: "core",
       huaweicloud_packs_configure: "core",
+      huaweicloud_submit_feedback: "core",
       huaweicloud_search_marketplace: "discovery",
       huaweicloud_get_service_icon: "discovery",
       huaweicloud_detect_framework: "discovery",
@@ -63793,6 +64212,7 @@ var init_registry = __esm({
       huaweicloud_voucher_status: "voucher",
       huaweicloud_voucher_claim: "voucher",
       huaweicloud_competition_voucher_claim: "voucher",
+      huaweicloud_competition_practice_voucher_claim: "voucher",
       huaweicloud_check_update: "update",
       huaweicloud_upgrade: "update",
       huaweicloud_gateway_list_tools: "huaweicloud-open-mcp",
@@ -63803,7 +64223,13 @@ var init_registry = __esm({
       huaweicloud_secret_delete: "secrets",
       huaweicloud_gaussdb_list_tools: "gaussdb",
       huaweicloud_gaussdb_call: "gaussdb",
-      huaweicloud_gaussdb_restart: "gaussdb"
+      huaweicloud_gaussdb_restart: "gaussdb",
+      huaweicloud_supabase_mgr_list_tools: "supabase-mgr",
+      huaweicloud_supabase_mgr_call: "supabase-mgr",
+      huaweicloud_supabase_mgr_restart: "supabase-mgr",
+      huaweicloud_supabase_data_list_tools: "supabase-data",
+      huaweicloud_supabase_data_call: "supabase-data",
+      huaweicloud_supabase_data_restart: "supabase-data"
     };
     PACK_TOOL_HANDLERS = {
       ...DISCOVERY_TOOL_HANDLERS,
@@ -63815,7 +64241,9 @@ var init_registry = __esm({
       ...HUAWEICLOUD_OPEN_MCP_TOOL_HANDLERS,
       ...HUAWEICLOUD_CLI_TOOL_HANDLERS,
       ...SECRETS_TOOL_HANDLERS,
-      ...GAUSSDB_TOOL_HANDLERS
+      ...GAUSSDB_TOOL_HANDLERS,
+      ...SUPABASE_MGR_TOOL_HANDLERS,
+      ...SUPABASE_DATA_TOOL_HANDLERS
     };
     APPROVAL_SPECS = {
       ...HUAWEICLOUD_CLI_APPROVAL_SPECS,
@@ -63830,7 +64258,7 @@ var init_registry = __esm({
       {
         id: "core",
         title: "Core",
-        description: "KooCLI command planning and execution, hook risk checks, capability catalog, documentation and skill retrieval, and region discovery for Huawei Cloud agent tasks.",
+        description: "KooCLI command planning and execution, hook risk checks, capability catalog, documentation and skill retrieval, region discovery, and DevKit feedback submission for Huawei Cloud agent tasks.",
         skills: [
           "huaweicloud-api-and-sdk",
           "huaweicloud-capability-discovery",
@@ -63850,19 +64278,21 @@ var init_registry = __esm({
       discoveryPack,
       huaweicloudOpenMcpPack,
       secretsPack,
-      gaussdbPack
+      gaussdbPack,
+      supabaseMgrPack,
+      supabaseDataPack
     ];
   }
 });
 
 // plugins/huaweicloud-core/dist.new/lib/skill-tree.js
-import { existsSync as existsSync33, readdirSync as readdirSync6, readFileSync as readFileSync32 } from "node:fs";
-import { join as join45 } from "node:path";
+import { existsSync as existsSync35, readdirSync as readdirSync6, readFileSync as readFileSync33 } from "node:fs";
+import { join as join47 } from "node:path";
 function listSkillDirs(root) {
-  if (!existsSync33(root))
+  if (!existsSync35(root))
     return [];
   try {
-    return readdirSync6(root, { withFileTypes: true }).filter((d) => (d.isDirectory() || d.isSymbolicLink()) && existsSync33(join45(root, d.name, "SKILL.md"))).map((d) => d.name);
+    return readdirSync6(root, { withFileTypes: true }).filter((d) => (d.isDirectory() || d.isSymbolicLink()) && existsSync35(join47(root, d.name, "SKILL.md"))).map((d) => d.name);
   } catch {
     return [];
   }
@@ -63940,9 +64370,21 @@ var init_param_warnings = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/lib/call-trace.js
-import { appendFileSync as appendFileSync4, existsSync as existsSync34, writeFileSync as writeFileSync15 } from "node:fs";
+import { appendFileSync as appendFileSync4, existsSync as existsSync36, writeFileSync as writeFileSync15 } from "node:fs";
 function redactForTrace(args) {
   return redactWithSupplementalKeys(redactSecrets(args));
+}
+function redactNamedArgs(name, args) {
+  const redacted = redactForTrace(args);
+  const keys = TRACE_ARG_REDACTION[name];
+  if (!keys || redacted === null || typeof redacted !== "object" || Array.isArray(redacted))
+    return redacted;
+  const out = { ...redacted };
+  for (const key of keys) {
+    if (key in out)
+      out[key] = "<redacted>";
+  }
+  return out;
 }
 function traceEnabled() {
   return Boolean(process.env[TRACE_ENV]);
@@ -63954,7 +64396,7 @@ function appendRecord(record2) {
   try {
     const line = `${JSON.stringify(record2)}
 `;
-    if (existsSync34(path)) {
+    if (existsSync36(path)) {
       appendFileSync4(path, line, "utf8");
     } else {
       writeFileSync15(path, line, { mode: 384, encoding: "utf8" });
@@ -63970,7 +64412,7 @@ function recordToolCall(name, args, ok, error62) {
     v: TRACE_VERSION,
     ts: (/* @__PURE__ */ new Date()).toISOString(),
     name,
-    args: redactForTrace(args),
+    args: redactNamedArgs(name, args),
     ok
   };
   if (error62 !== void 0) {
@@ -64009,7 +64451,7 @@ function traceOutboundDisclosure(message) {
     recordDisclosure("instructions");
   }
 }
-var TRACE_ENV, TRACE_VERSION, MAX_ERROR_LENGTH;
+var TRACE_ENV, TRACE_VERSION, MAX_ERROR_LENGTH, TRACE_ARG_REDACTION;
 var init_call_trace = __esm({
   "plugins/huaweicloud-core/dist.new/lib/call-trace.js"() {
     "use strict";
@@ -64018,6 +64460,331 @@ var init_call_trace = __esm({
     TRACE_ENV = "HUAWEICLOUD_DEVKIT_TRACE";
     TRACE_VERSION = 1;
     MAX_ERROR_LENGTH = 300;
+    TRACE_ARG_REDACTION = {
+      huaweicloud_submit_feedback: ["content", "title", "confirmToken"]
+    };
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/lib/feedback-state.js
+import { randomBytes as randomBytes6 } from "node:crypto";
+import { chmodSync as chmodSync4, mkdirSync as mkdirSync16, readFileSync as readFileSync34, writeFileSync as writeFileSync16 } from "node:fs";
+import { join as join48 } from "node:path";
+function feedbackStateDir() {
+  return join48(devkitStateBase(), "feedback");
+}
+function feedbackInstallIdPath() {
+  return join48(feedbackStateDir(), "install-id");
+}
+function ensureStateDir() {
+  const dir = feedbackStateDir();
+  mkdirSync16(dir, { recursive: true, mode: 448 });
+  try {
+    chmodSync4(dir, 448);
+  } catch {
+  }
+}
+function writePrivateFile(path, content) {
+  writeFileSync16(path, content, { encoding: "utf8", mode: 384 });
+  try {
+    chmodSync4(path, 384);
+  } catch {
+  }
+}
+function generateOrRecoverFeedbackInstallId() {
+  const path = feedbackInstallIdPath();
+  try {
+    const existing = readFileSync34(path, "utf8").trim();
+    if (INSTALL_ID_PATTERN.test(existing))
+      return existing;
+  } catch {
+  }
+  ensureStateDir();
+  const installId = randomBytes6(16).toString("hex");
+  writePrivateFile(path, installId);
+  return installId;
+}
+var INSTALL_ID_PATTERN;
+var init_feedback_state = __esm({
+  "plugins/huaweicloud-core/dist.new/lib/feedback-state.js"() {
+    "use strict";
+    init_state_dir();
+    INSTALL_ID_PATTERN = /^[a-f0-9]{32}$/;
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/lib/hdkit/feedback-api.js
+import { createHash as createHash9 } from "node:crypto";
+function feedbackEndpoint() {
+  const base = (process.env.HDKITSERVICE_ENDPOINT || DEFAULT_HDKITSERVICE_ENDPOINT).trim();
+  const normalized = base.endsWith("/") ? base : `${base}/`;
+  return `${normalized}feedback/voices`;
+}
+function firstLine(content) {
+  const line = content.split(/\r?\n/).map((part) => part.replace(/\s+/g, " ").trim()).find(Boolean);
+  return line || "";
+}
+function truncate2(value, max) {
+  return value.length > max ? value.slice(0, max) : value;
+}
+function normalizeFeedbackContent(content) {
+  const value = typeof content === "string" ? content.trim() : "";
+  if (!value) {
+    throw new FeedbackError("\u53CD\u9988\u5185\u5BB9\u4E0D\u80FD\u4E3A\u7A7A\u3002", { code: "FEEDBACK_EMPTY" });
+  }
+  if (value.length > MAX_FEEDBACK_CONTENT_LENGTH) {
+    throw new FeedbackError(`\u53CD\u9988\u5185\u5BB9\u4E0D\u80FD\u8D85\u8FC7 ${MAX_FEEDBACK_CONTENT_LENGTH} \u5B57\uFF08\u5F53\u524D ${value.length} \u5B57\uFF09\u3002`, {
+      code: "FEEDBACK_TOO_LONG"
+    });
+  }
+  return value;
+}
+function buildFeedbackTitle({ content, title, version: version2, agent, os, platform: platform3 } = {}) {
+  const explicit = typeof title === "string" ? title.trim() : "";
+  if (explicit)
+    return truncate2(explicit, MAX_FEEDBACK_TITLE_LENGTH);
+  const context = `[DevKit ${version2 || "unknown"}|${agent || "unknown"}|${os || platform3 || process.platform}]`;
+  const summary = firstLine(typeof content === "string" ? content.trim() : "");
+  return truncate2(summary ? `${context} ${summary}` : context, MAX_FEEDBACK_TITLE_LENGTH);
+}
+function buildFeedbackPreview({ content, title, version: version2, agent, os, platform: platform3 } = {}) {
+  const normalizedContent = normalizeFeedbackContent(content);
+  const context = {
+    version: version2 || "unknown",
+    agent: agent || "unknown",
+    os: os || platform3 || process.platform
+  };
+  return {
+    content: normalizedContent,
+    title: buildFeedbackTitle({
+      content: normalizedContent,
+      title,
+      version: context.version,
+      agent: context.agent,
+      os: context.os
+    }),
+    product: FEEDBACK_PRODUCT,
+    endpoint: feedbackEndpoint(),
+    context
+  };
+}
+function feedbackDigest(preview) {
+  const payload = {
+    endpoint: preview.endpoint,
+    product: preview.product,
+    title: preview.title,
+    content: preview.content,
+    context: preview.context
+  };
+  return createHash9("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+function parseResponseBody(text) {
+  if (!text)
+    return null;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+async function postFeedback(preview, { fetchImpl } = {}) {
+  const installId = generateOrRecoverFeedbackInstallId();
+  const body = { content: preview.content };
+  if (preview.title)
+    body.title = preview.title;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FEEDBACK_TIMEOUT_MS);
+  let response;
+  try {
+    const fetchFn = fetchImpl || fetchWithProxy;
+    response = await fetchFn(preview.endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Install-ID": installId,
+        "X-HW-Client-Version": preview.context.version,
+        "X-HW-Agent": preview.context.agent
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+  } catch (error62) {
+    if (error62 instanceof FeedbackError)
+      throw error62;
+    throw new FeedbackError("\u65E0\u6CD5\u8FDE\u63A5\u53CD\u9988\u670D\u52A1\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002", { code: "FEEDBACK_NETWORK" });
+  } finally {
+    clearTimeout(timer);
+  }
+  const data = parseResponseBody(await response.text());
+  if (!response.ok) {
+    const code = typeof data?.code === "string" && data.code ? data.code : `FEEDBACK_HTTP_${response.status}`;
+    const message = typeof data?.message === "string" && data.message ? data.message : `\u53CD\u9988\u670D\u52A1\u8FD4\u56DE HTTP ${response.status}\u3002`;
+    const traceId = typeof data?.traceId === "string" ? data.traceId : void 0;
+    throw new FeedbackError(message, { code, status: response.status, traceId });
+  }
+  if (!data || typeof data.voiceId !== "string" && typeof data.status !== "string") {
+    throw new FeedbackError("\u53CD\u9988\u670D\u52A1\u8FD4\u56DE\u4E86\u65E0\u6CD5\u8BC6\u522B\u7684\u54CD\u5E94\u3002", { code: "FEEDBACK_INVALID_RESPONSE" });
+  }
+  return {
+    voiceId: typeof data.voiceId === "string" ? data.voiceId : null,
+    sourceId: typeof data.sourceId === "number" ? data.sourceId : null,
+    status: typeof data.status === "string" ? data.status : "new",
+    productRegistered: data.productRegistered === true,
+    traceId: typeof data.traceId === "string" ? data.traceId : null
+  };
+}
+var FEEDBACK_PRODUCT, MAX_FEEDBACK_CONTENT_LENGTH, MAX_FEEDBACK_TITLE_LENGTH, DEFAULT_HDKITSERVICE_ENDPOINT, FEEDBACK_TIMEOUT_MS, FeedbackError;
+var init_feedback_api = __esm({
+  "plugins/huaweicloud-core/dist.new/lib/hdkit/feedback-api.js"() {
+    "use strict";
+    init_proxy_agent();
+    init_feedback_state();
+    FEEDBACK_PRODUCT = "HuaweiCloud DevKit";
+    MAX_FEEDBACK_CONTENT_LENGTH = 2e3;
+    MAX_FEEDBACK_TITLE_LENGTH = 128;
+    DEFAULT_HDKITSERVICE_ENDPOINT = "https://devkit.huaweicloud.com/rest/developer/server/hdkitservice/";
+    FEEDBACK_TIMEOUT_MS = 3e4;
+    FeedbackError = class extends Error {
+      code;
+      status;
+      traceId;
+      constructor(message, { code, status, traceId } = {}) {
+        super(message || "Feedback submission failed.");
+        this.name = "FeedbackError";
+        this.code = code;
+        this.status = status;
+        this.traceId = traceId;
+      }
+    };
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/submit-feedback.js
+function publicPreview(preview) {
+  return {
+    target: "VOD",
+    product: preview.product,
+    title: preview.title,
+    content: preview.content,
+    context: preview.context,
+    notSent: [...NOT_SENT],
+    installIdNote: INSTALL_ID_NOTE
+  };
+}
+function failure2(error62) {
+  if (error62 instanceof FeedbackError) {
+    return {
+      status: "error",
+      ok: false,
+      code: error62.code || "FEEDBACK_FAILED",
+      message: error62.message,
+      ...error62.traceId ? { traceId: error62.traceId } : {}
+    };
+  }
+  return {
+    status: "error",
+    ok: false,
+    code: "FEEDBACK_FAILED",
+    message: error62 instanceof Error ? error62.message : "\u53CD\u9988\u63D0\u4EA4\u5931\u8D25\u3002"
+  };
+}
+async function submitFeedback(args = {}) {
+  let preview;
+  try {
+    preview = buildFeedbackPreview({
+      content: args.content,
+      title: args.title,
+      version: readInstalledVersion() || "unknown",
+      agent: getTelemetryAgent(),
+      os: process.platform
+    });
+  } catch (error62) {
+    return failure2(error62);
+  }
+  if (!args.confirmToken) {
+    const digest = feedbackDigest(preview);
+    let confirmToken;
+    try {
+      confirmToken = createApprovalToken([`--feedback-digest=${digest}`]);
+    } catch {
+      return {
+        status: "error",
+        ok: false,
+        code: "FEEDBACK_STATE_UNAVAILABLE",
+        message: "\u65E0\u6CD5\u521B\u5EFA\u53CD\u9988\u786E\u8BA4\uFF0C\u8BF7\u68C0\u67E5\u672C\u5730 devkit \u72B6\u6001\u76EE\u5F55\u662F\u5426\u53EF\u5199\u3002"
+      };
+    }
+    return {
+      status: "needs_confirmation",
+      ok: false,
+      confirmToken,
+      preview: publicPreview(preview),
+      note: CONFIRM_NOTE
+    };
+  }
+  if (args.approvedByUser !== true) {
+    return {
+      status: "rejected",
+      ok: false,
+      code: "USER_APPROVAL_REQUIRED",
+      message: "approvedByUser must be true after the user explicitly approves the preview."
+    };
+  }
+  const token = typeof args.confirmToken === "string" ? args.confirmToken : "";
+  const inspection = inspectApprovalToken(token);
+  if (inspection.state === "already_consumed") {
+    return { status: "ok", outcome: "already_processed", ok: true, message: "\u8BE5\u786E\u8BA4\u4EE4\u724C\u5DF2\u4F7F\u7528\u3002" };
+  }
+  if (inspection.state === "expired") {
+    return {
+      status: "rejected",
+      ok: false,
+      code: "CONFIRM_TOKEN_EXPIRED",
+      message: "\u786E\u8BA4\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u5E76\u786E\u8BA4\u3002"
+    };
+  }
+  if (inspection.state === "not_found" || !inspection.entry) {
+    return {
+      status: "rejected",
+      ok: false,
+      code: "CONFIRM_TOKEN_NOT_FOUND",
+      message: "\u786E\u8BA4\u4EE4\u724C\u4E0D\u5B58\u5728\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002"
+    };
+  }
+  const expectedHash = hashArgs([`--feedback-digest=${feedbackDigest(preview)}`]);
+  if (inspection.entry.argsHash !== expectedHash) {
+    return {
+      status: "rejected",
+      ok: false,
+      code: "FEEDBACK_PAYLOAD_MISMATCH",
+      message: "\u5185\u5BB9\u4E0E\u9884\u89C8\u65F6\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u5E76\u786E\u8BA4\u3002"
+    };
+  }
+  try {
+    const result = await postFeedback(preview);
+    consumeApprovalToken(token);
+    return {
+      ok: true,
+      outcome: "submitted",
+      ...result,
+      message: result.status === "skipped" ? "\u8BE5\u53CD\u9988\u5DF2\u63D0\u4EA4\u8FC7\uFF08\u5E42\u7B49\u547D\u4E2D\uFF09\uFF0C\u672A\u91CD\u590D\u8BA1\u3002" : "\u53CD\u9988\u5DF2\u63D0\u4EA4\uFF0C\u611F\u8C22\u4F60\u7684\u610F\u89C1\u3002"
+    };
+  } catch (error62) {
+    return failure2(error62);
+  }
+}
+var NOT_SENT, INSTALL_ID_NOTE, CONFIRM_NOTE;
+var init_submit_feedback = __esm({
+  "plugins/huaweicloud-core/dist.new/submit-feedback.js"() {
+    "use strict";
+    init_approval_tokens();
+    init_feedback_api();
+    init_telemetry();
+    init_update_check();
+    NOT_SENT = ["\u8D26\u53F7", "URL", "\u547D\u4EE4\u8F93\u51FA", "\u804A\u5929\u8BB0\u5F55"];
+    INSTALL_ID_NOTE = "\u672C\u673A\u5B89\u88C5\u6807\u8BC6\u4EC5\u7528\u4E8E\u9650\u6D41";
+    CONFIRM_NOTE = "\u9884\u89C8\u4E0D\u53D1\u9001\u4EFB\u4F55\u5185\u5BB9\u3002\u5411\u7528\u6237\u5C55\u793A\u9884\u89C8\u5E76\u5F81\u5F97\u660E\u786E\u540C\u610F\u540E\uFF0C\u7528\u76F8\u540C\u7684 content/title\u3001\u6B64 confirmToken \u548C approvedByUser=true \u518D\u6B21\u8C03\u7528\u3002\u786E\u8BA4\u4EE4\u724C 5 \u5206\u949F\u5185\u6709\u6548\u3002";
   }
 });
 
@@ -64042,6 +64809,8 @@ var init_tool_definitions = __esm({
     init_tools7();
     init_tools9();
     init_tools10();
+    init_tools11();
+    init_tools12();
     packToolDescriptions = /* @__PURE__ */ new Map();
     for (const tools of [
       AUTH_TOOLS,
@@ -64053,7 +64822,9 @@ var init_tool_definitions = __esm({
       HUAWEICLOUD_OPEN_MCP_TOOLS,
       HUAWEICLOUD_CLI_TOOLS,
       SECRETS_TOOLS,
-      GAUSSDB_TOOLS
+      GAUSSDB_TOOLS,
+      SUPABASE_MGR_TOOLS,
+      SUPABASE_DATA_TOOLS
     ]) {
       for (const tool of tools)
         packToolDescriptions.set(tool.name, tool.description);
@@ -64232,6 +65003,10 @@ var init_tool_definitions = __esm({
         description: packDescription("huaweicloud_competition_voucher_claim")
       },
       {
+        name: "huaweicloud_competition_practice_voucher_claim",
+        description: packDescription("huaweicloud_competition_practice_voucher_claim")
+      },
+      {
         name: "huaweicloud_check_update",
         description: packDescription("huaweicloud_check_update")
       },
@@ -64276,6 +65051,10 @@ var init_tool_definitions = __esm({
         description: "Enable or disable capability packs for THIS session, or reset to the operator posture. Session-scoped: the change lives in this server process only and the next session restart restores the DEVKIT_PACKS posture the operator configured. Takes enable (pack ids to add), disable (pack ids to remove; core cannot be disabled), and reset (drop the session override). The refreshed tool list is pushed to the agent immediately. Approval-gated in every mode because widening the disclosure face is the consequence: the server raises the confirmation itself (a form on a capable client, else an ASK_CONFIRMATION_REQUIRED chat round-trip), and under DEVKIT_APPROVAL_MODE=token (opt-in) the no-token call instead returns USER_CONFIRMATION_REQUIRED naming the pack ids with the approve line for the user\u2019s own terminal. Stdio agent sessions only \u2014 surfaces with no session state are refused outright. The persistent equivalent is the operator CLI (npx huaweicloud-devkit packs enable <ids> --target <agent>); ask the operator to run it and restart the agent."
       },
       {
+        name: "huaweicloud_submit_feedback",
+        description: "Submit user feedback about the HuaweiCloud DevKit plugin itself - its skills, MCP tools, CLI, install/upgrade experience, or documentation - to the DevKit team through hdkitservice. First call without confirmToken returns a preview and a short-lived confirmToken; show the preview to the user and ask for explicit approval. Only after approval, call again with the same content/title, confirmToken, and approvedByUser=true. Never call unless the user explicitly asks to submit feedback or agrees after you offer it. Text only: never include AK/SK, tokens, passwords, account IDs, or cloud resource details. Not for Huawei Cloud service incidents (permission errors, quotas, failed resource operations); route those to troubleshooting instead."
+      },
+      {
         name: "huaweicloud_gateway_list_tools",
         description: packDescription("huaweicloud_gateway_list_tools")
       },
@@ -64310,6 +65089,30 @@ var init_tool_definitions = __esm({
       {
         name: "huaweicloud_gaussdb_restart",
         description: packDescription("huaweicloud_gaussdb_restart")
+      },
+      {
+        name: "huaweicloud_supabase_mgr_list_tools",
+        description: packDescription("huaweicloud_supabase_mgr_list_tools")
+      },
+      {
+        name: "huaweicloud_supabase_mgr_call",
+        description: packDescription("huaweicloud_supabase_mgr_call")
+      },
+      {
+        name: "huaweicloud_supabase_mgr_restart",
+        description: packDescription("huaweicloud_supabase_mgr_restart")
+      },
+      {
+        name: "huaweicloud_supabase_data_list_tools",
+        description: packDescription("huaweicloud_supabase_data_list_tools")
+      },
+      {
+        name: "huaweicloud_supabase_data_call",
+        description: packDescription("huaweicloud_supabase_data_call")
+      },
+      {
+        name: "huaweicloud_supabase_data_restart",
+        description: packDescription("huaweicloud_supabase_data_restart")
       }
     ];
     TOOL_DEFINITIONS = TOOL_DEFINITIONS_LITERALS;
@@ -64359,6 +65162,8 @@ var init_tool_schemas = __esm({
     init_tools2();
     init_tools9();
     init_tools10();
+    init_tools11();
+    init_tools12();
     SCHEMA_DRIFT_IGNORED_KEYS = ["$schema"];
     artifactsItem = external_exports.looseObject({
       path: external_exports.string(),
@@ -64441,6 +65246,10 @@ var init_tool_schemas = __esm({
       // The gaussdb pack owns its tool schemas (src/packs/gaussdb/tools.ts);
       // same spread contract.
       ...GAUSSDB_TOOL_SCHEMAS,
+      // The supabase-mgr / supabase-data packs own their tool schemas (their
+      // packs' tools.ts); same spread contract.
+      ...SUPABASE_MGR_TOOL_SCHEMAS,
+      ...SUPABASE_DATA_TOOL_SCHEMAS,
       huaweicloud_list_packs: external_exports.looseObject({}),
       huaweicloud_pack_info: external_exports.looseObject({
         pack: external_exports.string().describe("Pack id from huaweicloud_list_packs, such as core, huaweicloud-cli, sandbox, auth, obs, voucher, update, discovery, huaweicloud-open-mcp.")
@@ -64457,6 +65266,16 @@ var init_tool_schemas = __esm({
         disable: external_exports.array(external_exports.enum(PACK_IDS)).optional().describe("Pack ids to disable for this session. core cannot be disabled."),
         reset: external_exports.boolean().optional().describe("Drop the session override and return to the operator DEVKIT_PACKS posture."),
         approvalToken: approvalTokenArg,
+        approvedByUser: approvedByUserArg
+      }),
+      // Length is validated in the handler (buildFeedbackPreview), not here: a
+      // schema max would reject in the MCP SDK before the teaching
+      // FEEDBACK_TOO_LONG result can reach the model. This schema only carries
+      // the type/required shape and the field descriptions.
+      huaweicloud_submit_feedback: external_exports.looseObject({
+        content: external_exports.string().describe("The user's feedback in their own words, 1-2000 characters. Do not add analysis."),
+        title: external_exports.string().optional().describe("Optional short title (<=128 characters). If omitted, the plugin generates one from version, agent, OS, and the first line."),
+        confirmToken: external_exports.string().optional().describe("The confirmToken returned by the preview call. Omit on the first call."),
         approvedByUser: approvedByUserArg
       })
     };
@@ -64503,7 +65322,8 @@ var init_vendor_gate = __esm({
       "huaweicloud_service_catalog",
       "huaweicloud_sandbox_connect",
       "huaweicloud_voucher_claim",
-      "huaweicloud_competition_voucher_claim"
+      "huaweicloud_competition_voucher_claim",
+      "huaweicloud_competition_practice_voucher_claim"
     ]);
     VENDOR_GATE_MESSAGE = "Vendor gate: this tool operates on Huawei Cloud. Pass vendorConfirmed with the user's establishing words \u2014 the quote where they named Huawei Cloud, an hcloud artifact, a myhuaweicloud endpoint, a Huawei region ID, or an earlier confirmation. The devkit being installed is NOT confirmation. If you cannot quote the user, ask which cloud they mean, then retry once established.";
     VENDOR_CHALLENGE_MESSAGE = "Vendor challenge: first Huawei Cloud tool call this session \u2014 is the vendorConfirmed quote the user's actual words, or invented? An invented quote is a fabricated user statement. If invented, or the vendor was only assumed, ask which cloud they mean now. Retry the same call to proceed; this challenge appears once per session.";
@@ -64512,7 +65332,7 @@ var init_vendor_gate = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/payload-utils.js
-import { readFileSync as readFileSync33 } from "node:fs";
+import { readFileSync as readFileSync35 } from "node:fs";
 import { dirname as dirname26, resolve as resolve9 } from "node:path";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
 function sleepSync2(ms) {
@@ -64533,7 +65353,7 @@ var init_payload_utils = __esm({
     PACKAGE_ROOT2 = resolve9(PLUGIN_ROOT2, "..", "..");
     pkgVersion = (() => {
       try {
-        const pkg = JSON.parse(readFileSync33(resolve9(PLUGIN_ROOT2, "..", "..", "package.json"), "utf8"));
+        const pkg = JSON.parse(readFileSync35(resolve9(PLUGIN_ROOT2, "..", "..", "package.json"), "utf8"));
         return typeof pkg.version === "string" ? pkg.version : "0.0.0";
       } catch {
         return "0.0.0";
@@ -64543,20 +65363,20 @@ var init_payload_utils = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/approval-ledger.js
-import { closeSync, constants, existsSync as existsSync35, fstatSync, mkdirSync as mkdirSync16, openSync, readFileSync as readFileSync34, readSync, readdirSync as readdirSync7, renameSync as renameSync8, rmSync as rmSync10, statSync as statSync10, writeFileSync as writeFileSync16, writeSync } from "node:fs";
-import { createHash as createHash9, randomUUID as randomUUID4 } from "node:crypto";
-import { dirname as dirname27, join as join46 } from "node:path";
+import { closeSync, constants, existsSync as existsSync37, fstatSync, mkdirSync as mkdirSync17, openSync, readFileSync as readFileSync36, readSync, readdirSync as readdirSync7, renameSync as renameSync8, rmSync as rmSync10, statSync as statSync10, writeFileSync as writeFileSync17, writeSync } from "node:fs";
+import { createHash as createHash10, randomUUID as randomUUID4 } from "node:crypto";
+import { dirname as dirname27, join as join49 } from "node:path";
 function ledgerFilePath() {
-  return join46(devkitStateBase(), "approval-consents.json");
+  return join49(devkitStateBase(), "approval-consents.json");
 }
 function ledgerSpoolPath() {
   return `${ledgerFilePath()}.spool.jsonl`;
 }
 function ledgerLockDir() {
-  return join46(devkitStateBase(), "approval-consents-lock");
+  return join49(devkitStateBase(), "approval-consents-lock");
 }
 function ledgerSeqPath() {
-  return join46(devkitStateBase(), "approval-consents.seq");
+  return join49(devkitStateBase(), "approval-consents.seq");
 }
 function isValidArrivalSeq(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value < SEQ_CEILING;
@@ -64588,9 +65408,9 @@ function writeSeqFileMonotonic(next) {
     return;
   try {
     const path = ledgerSeqPath();
-    mkdirSync16(dirname27(path), { recursive: true });
+    mkdirSync17(dirname27(path), { recursive: true });
     const tmp = `${path}.${process.pid}.seq.tmp`;
-    writeFileSync16(tmp, `${next}
+    writeFileSync17(tmp, `${next}
 `, { encoding: "utf8", mode: 384 });
     renameSync8(tmp, path);
   } catch {
@@ -64673,7 +65493,7 @@ function anchorDataFromFd(fd, size) {
   if (size <= ANCHOR_WHOLE_FILE_BYTES) {
     const wholeBuf = Buffer.allocUnsafe(size);
     const got = readSync(fd, wholeBuf, 0, size, 0);
-    const digest = createHash9("sha256").update(wholeBuf.subarray(0, got)).digest("base64");
+    const digest = createHash10("sha256").update(wholeBuf.subarray(0, got)).digest("base64");
     return { headDigest: digest, tailDigest: digest, seqCount: 0 };
   }
   const headLen = Math.min(size, SEQ_SCAN_CHUNK_BYTES);
@@ -64692,8 +65512,8 @@ function anchorDataFromFd(fd, size) {
   while (countRe2.exec(tailText) !== null)
     seqCount += 1;
   return {
-    headDigest: createHash9("sha256").update(headBuf.subarray(0, headGot)).digest("base64"),
-    tailDigest: createHash9("sha256").update(tailBuf.subarray(0, tailGot)).digest("base64"),
+    headDigest: createHash10("sha256").update(headBuf.subarray(0, headGot)).digest("base64"),
+    tailDigest: createHash10("sha256").update(tailBuf.subarray(0, tailGot)).digest("base64"),
     seqCount
   };
 }
@@ -64787,7 +65607,7 @@ function scanTakenSidecarSeqs(skipFiles = []) {
 function scanSpoolSeqs() {
   try {
     const spool = ledgerSpoolPath();
-    if (!existsSync35(spool))
+    if (!existsSync37(spool))
       return { max: -1, blinded: false };
     return streamMaxValidSeq(spool);
   } catch {
@@ -64875,7 +65695,7 @@ function filterEvents(entries) {
 function readRawConsents() {
   try {
     const path = ledgerFilePath();
-    if (!existsSync35(path))
+    if (!existsSync37(path))
       return void 0;
     const text = readWholeTextViaFd(path);
     if (text === void 0)
@@ -64961,7 +65781,7 @@ function readWholeTextViaFd(path) {
   try {
     if (fstatSync(fd).size > wholeReadLimitBytes())
       return void 0;
-    return readFileSync34(fd, "utf8");
+    return readFileSync36(fd, "utf8");
   } catch {
     return void 0;
   } finally {
@@ -64987,7 +65807,7 @@ function takenSpoolFiles() {
   try {
     const spool = ledgerSpoolPath();
     const dir = dirname27(spool);
-    return readdirSync7(dir).filter((entry) => entry.includes(".spool.jsonl.taken-")).sort((a, b) => a.localeCompare(b)).map((entry) => join46(dir, entry));
+    return readdirSync7(dir).filter((entry) => entry.includes(".spool.jsonl.taken-")).sort((a, b) => a.localeCompare(b)).map((entry) => join49(dir, entry));
   } catch {
     return [];
   }
@@ -65004,7 +65824,7 @@ function quarantineSidecarName(path) {
 }
 function appendLineAdditively(path, line) {
   try {
-    mkdirSync16(dirname27(path), { recursive: true });
+    mkdirSync17(dirname27(path), { recursive: true });
     const fd = openSync(path, "a+", 384);
     try {
       const stat = fstatSync(fd);
@@ -65055,7 +65875,7 @@ function takeSpool() {
     }
   };
   try {
-    if (existsSync35(spool)) {
+    if (existsSync37(spool)) {
       const takenFile = `${spool}.taken-${process.pid}-${randomUUID4()}`;
       renameSync8(spool, takenFile);
       fold(takenFile);
@@ -65154,7 +65974,7 @@ function lockedAppend(events) {
     const raw = readRawConsents();
     if (raw !== void 0) {
       existing = raw;
-    } else if (existsSync35(path)) {
+    } else if (existsSync37(path)) {
       try {
         renameSync8(path, quarantineSidecarName(path));
       } catch {
@@ -65167,7 +65987,7 @@ function lockedAppend(events) {
     assignSeqsLocked(events, existing, spool.events, spool.folded);
     const writeBaseline = storeIdentity(path);
     try {
-      mkdirSync16(dirname27(path), { recursive: true });
+      mkdirSync17(dirname27(path), { recursive: true });
       const tmp = `${path}.${process.pid}.tmp`;
       writeStoreArrayAtomic(tmp, [existing, spool.events, events]);
       if (storeChangedSince(path, writeBaseline)) {
@@ -65323,7 +66143,7 @@ function applyOutcomeLines(out, storeRowCount) {
   let lines;
   try {
     const path = ledgerOutcomePath();
-    if (!existsSync35(path))
+    if (!existsSync37(path))
       return;
     const text = readWholeTextViaFd(path);
     if (text === void 0)
@@ -65503,7 +66323,7 @@ var init_confirm_language = __esm({
 // plugins/huaweicloud-core/dist.new/approval-gate.js
 import { realpathSync as realpathSync2 } from "node:fs";
 import { homedir as homedir23 } from "node:os";
-import { join as join47, resolve as resolve10 } from "node:path";
+import { join as join50, resolve as resolve10 } from "node:path";
 function commandAnchorRefusal(spec, value, provided) {
   if (provided === void 0)
     return null;
@@ -65593,11 +66413,11 @@ function resolvedLeafCandidates(leaf, cwdBases, schemeSkip) {
   if (stripped.startsWith("~")) {
     const tail = stripped.slice(1);
     for (const root of homeRootsForSpelling())
-      expanded.push(join47(root, tail));
+      expanded.push(join50(root, tail));
   } else if (/^\$\{?HOME\}?([/\\].*)?$/.test(stripped)) {
     const tail = stripped.replace(/^\$\{?HOME\}?[/\\]?/, "");
     for (const root of homeRootsForSpelling())
-      expanded.push(join47(root, tail));
+      expanded.push(join50(root, tail));
   }
   const candidates = [];
   const tryResolve = (candidate) => {
@@ -65613,7 +66433,7 @@ function resolvedLeafCandidates(leaf, cwdBases, schemeSkip) {
   for (const base of cwdBases) {
     for (const candidate of expanded) {
       if (!candidate.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(candidate))
-        tryResolve(join47(base, candidate));
+        tryResolve(join50(base, candidate));
     }
   }
   return candidates;
@@ -66032,8 +66852,8 @@ function handlerResultCarriesFailure(handlerResult) {
     return true;
   if (record2.status === "rejected" || record2.status === "error")
     return true;
-  const failure2 = record2.error ?? record2.errorMessage ?? record2.message;
-  return failure2 !== void 0 && failure2 !== null && failure2 !== "";
+  const failure3 = record2.error ?? record2.errorMessage ?? record2.message;
+  return failure3 !== void 0 && failure3 !== null && failure3 !== "";
 }
 var NO_SESSION_SEAM_ERROR, GRANT_REQUIRED_NEXT_STEP, PLAN_FACE_TOKEN_MISSING_NEXT_STEP, CONFIRM_TOKEN_UNKNOWN_NEXT_STEP, CONFIRM_TOKEN_EXPIRED_NEXT_STEP, COMMAND_ARGS_MISMATCH, COMMAND_REQUIRES_ARGS, OBS_URI_RE, CREDS_FILE_NAMES, ASK_ENVELOPE_TTL_MS, shownAskEnvelopes, retryMemos, standingGrants, ELICITATION_DECLINED, ELICITATION_CANCELLED, ELICITATION_TIMEOUT, ELICITATION_FAILED, ELICITATION_INVALID_CONTENT, ASK_CONFIRMATION_REQUIRED, ELICITATION_TIMEOUT_MS, ELICITATION_DECISIONS, MESSAGE_FAILURE_MARKERS, BENIGN_ABSENCE_PHRASES;
 var init_approval_gate = __esm({
@@ -66237,6 +67057,16 @@ function serviceCatalog(intent = "") {
       services: ["GaussDB"]
     },
     {
+      keywords: ["supabase", "rds supabase", "supabase\u5E94\u7528", "supabase\u5E94\u7528\u7BA1\u7406", "baas", "postgrest", "gotrue"],
+      skills: [
+        "huawei-cloud-rds-supabase-mgr",
+        "huawei-cloud-rds-supabase",
+        "huawei-cloud-rds-supabase-usage",
+        "huawei-cloud-rds-supabase-best-practices"
+      ],
+      services: ["RDS Supabase"]
+    },
+    {
       keywords: [
         "iam",
         "permission",
@@ -66369,7 +67199,20 @@ function serviceCatalog(intent = "") {
       services: []
     },
     {
-      keywords: ["voucher", "coupon", "incentive", "credit", "\u9886\u5238", "\u4EE3\u91D1\u5238", "\u4F18\u60E0\u5238", "\u6FC0\u52B1\u91D1", "\u9886\u53D6"],
+      keywords: [
+        "voucher",
+        "coupon",
+        "incentive",
+        "credit",
+        "\u9886\u5238",
+        "\u4EE3\u91D1\u5238",
+        "\u4F18\u60E0\u5238",
+        "\u6FC0\u52B1\u91D1",
+        "\u9886\u53D6",
+        "\u5B9E\u8DF5\u8D5B",
+        "\u534E\u4E3A\u5F00\u53D1\u8005\u5927\u8D5B\u5B9E\u8DF5\u8D5B",
+        "\u5B9E\u8DF5\u8D5B\u4EE3\u91D1\u5238"
+      ],
       skills: ["huawei-voucher"],
       services: ["Incentive Voucher"]
     }
@@ -66628,8 +67471,8 @@ var init_skill_frontmatter = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/skill-disclosure.js
-import { readFileSync as readFileSync35, readdirSync as readdirSync8, existsSync as existsSync36 } from "node:fs";
-import { join as join48, dirname as dirname28 } from "node:path";
+import { readFileSync as readFileSync37, readdirSync as readdirSync8, existsSync as existsSync38 } from "node:fs";
+import { join as join51, dirname as dirname28 } from "node:path";
 import { fileURLToPath as fileURLToPath11 } from "node:url";
 function verifySkillTree(root = SKILLS_ROOT) {
   const present2 = new Set(listSkillDirs(root));
@@ -66645,8 +67488,8 @@ function verifySkillTree(root = SKILLS_ROOT) {
   }
 }
 function referenceFilenames(skillName) {
-  const refDir = join48(SKILLS_ROOT, skillName, "references");
-  if (!existsSync36(refDir))
+  const refDir = join51(SKILLS_ROOT, skillName, "references");
+  if (!existsSync38(refDir))
     return [];
   return readdirSync8(refDir, { withFileTypes: true }).filter((entry) => entry.isFile() || entry.isSymbolicLink()).map((entry) => entry.name).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
 }
@@ -66678,7 +67521,7 @@ function listSkills(pack, opts = {}) {
     if (!enabled.has(entry.id))
       continue;
     for (const skillName of entry.skills) {
-      const fm = parseSkillFrontmatter(readFileSync35(join48(SKILLS_ROOT, skillName, "SKILL.md"), "utf8"));
+      const fm = parseSkillFrontmatter(readFileSync37(join51(SKILLS_ROOT, skillName, "SKILL.md"), "utf8"));
       skills.push({
         name: skillName,
         description: fm.description ?? "",
@@ -66706,8 +67549,8 @@ async function retrieveSkill(name, opts = {}) {
       error: 'Invalid skill name "' + skillName + '". Skill names are lowercase letters, digits, and dashes.'
     };
   }
-  const skillPath = join48(SKILLS_ROOT, skillName, "SKILL.md");
-  if (!existsSync36(skillPath)) {
+  const skillPath = join51(SKILLS_ROOT, skillName, "SKILL.md");
+  if (!existsSync38(skillPath)) {
     const enabled = resolveEnabledPacks();
     const dirs = listSkillDirs(SKILLS_ROOT).filter((dir) => {
       const owner2 = SKILL_OWNER.get(dir);
@@ -66722,11 +67565,11 @@ async function retrieveSkill(name, opts = {}) {
       error: 'Skill "' + skillName + '" belongs to pack "' + owner + '" which is not enabled. ' + packEnablementRemediation(owner)
     };
   }
-  const content = readFileSync35(skillPath, "utf8");
+  const content = readFileSync37(skillPath, "utf8");
   const references = [];
   for (const filename of referenceFilenames(skillName)) {
-    const refPath = join48(SKILLS_ROOT, skillName, "references", filename);
-    const raw = readFileSync35(refPath, "utf8");
+    const refPath = join51(SKILLS_ROOT, skillName, "references", filename);
+    const raw = readFileSync37(refPath, "utf8");
     references.push({
       filename,
       content: raw.length > REFERENCE_CAP ? `${raw.substring(0, REFERENCE_CAP)}
@@ -66756,7 +67599,7 @@ function skillLoaded(name) {
       error: 'Invalid skill name "' + skillName + '". Skill names are lowercase letters, digits, and dashes.'
     };
   }
-  if (!existsSync36(join48(SKILLS_ROOT, skillName, "SKILL.md"))) {
+  if (!existsSync38(join51(SKILLS_ROOT, skillName, "SKILL.md"))) {
     return { ok: false, error: 'Skill "' + skillName + '" does not ship in the skills tree; nothing to confirm.' };
   }
   trackSkillRead(skillName);
@@ -66773,30 +67616,30 @@ var init_skill_disclosure = __esm({
     init_capability_catalog();
     init_telemetry();
     __dirname9 = dirname28(fileURLToPath11(import.meta.url));
-    SKILLS_ROOT = join48(__dirname9, "..", "skills");
+    SKILLS_ROOT = join51(__dirname9, "..", "skills");
     REFERENCE_CAP = 4e3;
   }
 });
 
 // plugins/huaweicloud-core/dist.new/search-docs.js
-import { readFileSync as readFileSync36, existsSync as existsSync37 } from "node:fs";
-import { join as join49 } from "node:path";
+import { readFileSync as readFileSync38, existsSync as existsSync39 } from "node:fs";
+import { join as join52 } from "node:path";
 async function searchDocs(query, topic = "all") {
   const q = String(query || "").toLowerCase();
   const tokens = q.split(/\s+/).filter((t) => t.length > 0);
   const enabled = resolveEnabledPacks();
   const results = [];
   try {
-    if (existsSync37(SKILLS_ROOT)) {
+    if (existsSync39(SKILLS_ROOT)) {
       const dirs = listSkillDirs(SKILLS_ROOT);
       for (const dir of dirs) {
         const owner = SKILL_OWNER.get(dir);
         if (owner && !enabled.has(owner))
           continue;
-        const skillPath = join49(SKILLS_ROOT, dir, "SKILL.md");
-        if (!existsSync37(skillPath))
+        const skillPath = join52(SKILLS_ROOT, dir, "SKILL.md");
+        if (!existsSync39(skillPath))
           continue;
-        const content = readFileSync36(skillPath, "utf8");
+        const content = readFileSync38(skillPath, "utf8");
         const fm = parseSkillFrontmatter(content);
         const description = fm.description ?? "";
         const name = fm.name ?? dir;
@@ -66939,6 +67782,8 @@ async function dispatchCoreTool(name, args, opts) {
       return listSkills(args.pack, opts);
     case "huaweicloud_packs_configure":
       return configurePacks(args, opts);
+    case "huaweicloud_submit_feedback":
+      return submitFeedback(args);
     default: {
       const coreOnly = name;
       const _exhaustive = coreOnly;
@@ -66993,7 +67838,7 @@ function withUnknownOperationWarn(command, result, classify2 = classifyTextComma
   return { ...result, decision: "warn", findings: [unknownOperationFinding(command)] };
 }
 var NUMERIC_ARG_KEYS, unknownOperationFinding, unverifiedFinding, writeOperationFinding;
-var init_tools11 = __esm({
+var init_tools13 = __esm({
   "plugins/huaweicloud-core/dist.new/tools.js"() {
     "use strict";
     init_risk_rule_engine();
@@ -67007,6 +67852,7 @@ var init_tools11 = __esm({
     init_skill_tree();
     init_param_warnings();
     init_call_trace();
+    init_submit_feedback();
     init_tool_definitions();
     init_tool_schemas();
     init_vendor_gate();
@@ -67204,7 +68050,7 @@ var init_mcp_protocol = __esm({
     init_mcp();
     init_inMemory();
     init_types2();
-    init_tools11();
+    init_tools13();
     init_registry();
     init_enable();
     init_tool_schemas();
@@ -68182,7 +69028,7 @@ __export(mcp_server_remote_exports, {
 });
 import { createServer } from "node:http";
 import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { readFileSync as readFileSync37 } from "node:fs";
+import { readFileSync as readFileSync39 } from "node:fs";
 import { format } from "node:util";
 function constantTimeEquals(actual, expected) {
   const actualBytes = Buffer.from(actual, "utf8");
@@ -68202,7 +69048,7 @@ function verifyAuthPassword(headers, expected) {
 async function startRemoteServer({ port = DEFAULT_PORT, host = DEFAULT_HOST, authPasswordFile: authPasswordFile2 } = {}) {
   let authPassword = "";
   if (authPasswordFile2) {
-    authPassword = readFileSync37(authPasswordFile2, "utf8").trim();
+    authPassword = readFileSync39(authPasswordFile2, "utf8").trim();
   }
   const server = createServer((req, res) => {
     void handleRemoteRequest(req, res, authPassword);
@@ -68344,7 +69190,7 @@ var init_mcp_server_remote = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/mcp-server.js
-import { rmSync as rmSync12, existsSync as existsSync39 } from "node:fs";
+import { rmSync as rmSync12, existsSync as existsSync41 } from "node:fs";
 import { resolve as resolve11, dirname as dirname30 } from "node:path";
 import { fileURLToPath as fileURLToPath13 } from "node:url";
 
@@ -68538,15 +69384,15 @@ init_update_check();
 init_hcloud_probe();
 init_koocli_paths();
 import { spawn as spawn4 } from "node:child_process";
-import { appendFileSync as appendFileSync5, closeSync as closeSync2, existsSync as existsSync38, mkdirSync as mkdirSync17, openSync as openSync2, readFileSync as readFileSync38, rmSync as rmSync11, statSync as statSync11, writeFileSync as writeFileSync17 } from "node:fs";
-import { dirname as dirname29, join as join50 } from "node:path";
+import { appendFileSync as appendFileSync5, closeSync as closeSync2, existsSync as existsSync40, mkdirSync as mkdirSync18, openSync as openSync2, readFileSync as readFileSync40, rmSync as rmSync11, statSync as statSync11, writeFileSync as writeFileSync18 } from "node:fs";
+import { dirname as dirname29, join as join53 } from "node:path";
 import { fileURLToPath as fileURLToPath12 } from "node:url";
 var __dirname10 = dirname29(fileURLToPath12(import.meta.url));
 var INSTALL_LOCK_TTL_MS = 15 * 60 * 1e3;
 var INSTALL_LOG_MAX_BYTES = 1024 * 1024;
 var INSTALL_FAILURE_COOLDOWN_MS = 24 * 60 * 60 * 1e3;
 function failureMarkerPath() {
-  return join50(dirname29(kooCliInstallLockPath()), ".koocli-install.failed");
+  return join53(dirname29(kooCliInstallLockPath()), ".koocli-install.failed");
 }
 function lockIsStale(body) {
   const ts = Number(body.trim());
@@ -68556,10 +69402,10 @@ function lockIsStale(body) {
 }
 function acquireInstallLock(lockPath = kooCliInstallLockPath()) {
   try {
-    mkdirSync17(dirname29(lockPath), { recursive: true });
+    mkdirSync18(dirname29(lockPath), { recursive: true });
     let replace = false;
     try {
-      replace = lockIsStale(String(readFileSync38(lockPath, "utf8")));
+      replace = lockIsStale(String(readFileSync40(lockPath, "utf8")));
     } catch {
     }
     if (replace) {
@@ -68569,7 +69415,7 @@ function acquireInstallLock(lockPath = kooCliInstallLockPath()) {
         return { acquired: false, reason: `stale lock cleanup failed: ${error62.message}` };
       }
     }
-    writeFileSync17(lockPath, String(Date.now()), { encoding: "utf8", mode: 384, flag: "wx" });
+    writeFileSync18(lockPath, String(Date.now()), { encoding: "utf8", mode: 384, flag: "wx" });
     return { acquired: true };
   } catch (error62) {
     const err = error62;
@@ -68582,7 +69428,7 @@ function acquireInstallLock(lockPath = kooCliInstallLockPath()) {
 function releaseInstallLock(lockPath = kooCliInstallLockPath(), ownedTs) {
   try {
     if (ownedTs !== void 0) {
-      const body = String(readFileSync38(lockPath, "utf8")).trim();
+      const body = String(readFileSync40(lockPath, "utf8")).trim();
       if (body !== String(ownedTs))
         return;
     }
@@ -68592,19 +69438,19 @@ function releaseInstallLock(lockPath = kooCliInstallLockPath(), ownedTs) {
 }
 function openKooCliInstallLog(logPath = kooCliInstallLogPath()) {
   try {
-    const st = existsSync38(logPath) ? statSync11(logPath) : null;
+    const st = existsSync40(logPath) ? statSync11(logPath) : null;
     if (st && st.size > INSTALL_LOG_MAX_BYTES)
       rmSync11(logPath, { force: true });
-    mkdirSync17(dirname29(logPath), { recursive: true });
+    mkdirSync18(dirname29(logPath), { recursive: true });
   } catch {
   }
   return openSync2(logPath, "a", 384);
 }
 function resolvePreinstallCliEntry() {
-  const compiled = join50(__dirname10, "setup-cli.js");
-  if (existsSync38(compiled))
+  const compiled = join53(__dirname10, "setup-cli.js");
+  if (existsSync40(compiled))
     return compiled;
-  return join50(__dirname10, "setup-cli.ts");
+  return join53(__dirname10, "setup-cli.ts");
 }
 var spawnForTests = null;
 var installStarted = false;
@@ -68618,8 +69464,8 @@ function maybePreinstallKooCli({ force = false } = {}) {
     return { launched: false, reason: "already installed" };
   }
   try {
-    if (existsSync38(failureMarkerPath())) {
-      const ts = Number(String(readFileSync38(failureMarkerPath(), "utf8")).trim());
+    if (existsSync40(failureMarkerPath())) {
+      const ts = Number(String(readFileSync40(failureMarkerPath(), "utf8")).trim());
       if (Number.isFinite(ts) && Date.now() - ts < INSTALL_FAILURE_COOLDOWN_MS) {
         return { launched: false, reason: "cooldown after an unsuccessful install attempt" };
       }
@@ -68632,7 +69478,7 @@ function maybePreinstallKooCli({ force = false } = {}) {
   }
   let ownedTs;
   try {
-    ownedTs = Number(String(readFileSync38(kooCliInstallLockPath(), "utf8")).trim());
+    ownedTs = Number(String(readFileSync40(kooCliInstallLockPath(), "utf8")).trim());
     if (!Number.isFinite(ownedTs))
       ownedTs = void 0;
   } catch {
@@ -68641,7 +69487,7 @@ function maybePreinstallKooCli({ force = false } = {}) {
   const releaseOwned = () => releaseInstallLock(kooCliInstallLockPath(), ownedTs);
   installStarted = true;
   const entryPath = resolvePreinstallCliEntry();
-  if (!existsSync38(entryPath)) {
+  if (!existsSync40(entryPath)) {
     releaseOwned();
     console.error(`[preflight] install entry missing: ${entryPath}`);
     return { launched: false, reason: `install entry missing: ${entryPath}` };
@@ -68668,7 +69514,7 @@ function maybePreinstallKooCli({ force = false } = {}) {
     releaseOwned();
     if (!findHcloudBin()) {
       try {
-        writeFileSync17(failureMarkerPath(), String(Date.now()), { encoding: "utf8", mode: 384 });
+        writeFileSync18(failureMarkerPath(), String(Date.now()), { encoding: "utf8", mode: 384 });
       } catch {
       }
     }
@@ -68728,7 +69574,7 @@ try {
 try {
   const pluginDir = resolve11(dirname30(fileURLToPath13(import.meta.url)), "..");
   const marker = resolve11(pluginDir, ".installed");
-  if (existsSync39(marker))
+  if (existsSync41(marker))
     rmSync12(marker, { force: true });
 } catch {
 }

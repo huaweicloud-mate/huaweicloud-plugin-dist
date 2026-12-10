@@ -12,6 +12,8 @@ import { DISCOVERY_TOOL_SCHEMAS } from "./packs/discovery/tools.js";
 import { SANDBOX_TOOL_SCHEMAS } from "./packs/sandbox/tools.js";
 import { SECRETS_TOOL_SCHEMAS } from "./packs/secrets/tools.js";
 import { GAUSSDB_TOOL_SCHEMAS } from "./packs/gaussdb/tools.js";
+import { SUPABASE_MGR_TOOL_SCHEMAS } from "./packs/supabase-mgr/tools.js";
+import { SUPABASE_DATA_TOOL_SCHEMAS } from "./packs/supabase-data/tools.js";
 // Keys stripped from z.toJSONSchema() output before huaweicloud_pack_info
 // returns a tool schema: the MCP SDK renders tools/list through its draft-7
 // compatibility layer while z.toJSONSchema() defaults to 2020-12, so the
@@ -122,6 +124,10 @@ const TOOL_SCHEMAS = {
     // The gaussdb pack owns its tool schemas (src/packs/gaussdb/tools.ts);
     // same spread contract.
     ...GAUSSDB_TOOL_SCHEMAS,
+    // The supabase-mgr / supabase-data packs own their tool schemas (their
+    // packs' tools.ts); same spread contract.
+    ...SUPABASE_MGR_TOOL_SCHEMAS,
+    ...SUPABASE_DATA_TOOL_SCHEMAS,
     huaweicloud_list_packs: z.looseObject({}),
     huaweicloud_pack_info: z.looseObject({
         pack: z
@@ -152,6 +158,22 @@ const TOOL_SCHEMAS = {
             .optional()
             .describe('Drop the session override and return to the operator DEVKIT_PACKS posture.'),
         approvalToken: approvalTokenArg,
+        approvedByUser: approvedByUserArg,
+    }),
+    // Length is validated in the handler (buildFeedbackPreview), not here: a
+    // schema max would reject in the MCP SDK before the teaching
+    // FEEDBACK_TOO_LONG result can reach the model. This schema only carries
+    // the type/required shape and the field descriptions.
+    huaweicloud_submit_feedback: z.looseObject({
+        content: z.string().describe("The user's feedback in their own words, 1-2000 characters. Do not add analysis."),
+        title: z
+            .string()
+            .optional()
+            .describe('Optional short title (<=128 characters). If omitted, the plugin generates one from version, agent, OS, and the first line.'),
+        confirmToken: z
+            .string()
+            .optional()
+            .describe('The confirmToken returned by the preview call. Omit on the first call.'),
         approvedByUser: approvedByUserArg,
     }),
 };

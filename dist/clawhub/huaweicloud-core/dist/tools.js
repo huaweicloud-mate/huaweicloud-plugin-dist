@@ -27,6 +27,7 @@ import { PACK_TOOL_HANDLERS, isPackToolName, APPROVAL_SPECS } from "./packs/regi
 import { listSkillDirs } from "./lib/skill-tree.js";
 import { attachParamWarnings, unknownParamWarnings } from "./lib/param-warnings.js";
 import { recordToolCall, traceEnabled } from "./lib/call-trace.js";
+import { submitFeedback } from "./submit-feedback.js";
 // The tool name/description registry (TOOL_DEFINITIONS_LITERALS and its
 // derived types) lives in tool-definitions.ts; this module keeps the
 // re-export face every importer (mcp-protocol, tests, scripts) already
@@ -245,6 +246,8 @@ async function dispatchCoreTool(name, args, opts) {
             return listSkills(args.pack, opts);
         case 'huaweicloud_packs_configure':
             return configurePacks(args, opts);
+        case 'huaweicloud_submit_feedback':
+            return submitFeedback(args);
         default: {
             // Compile-time exhaustiveness over the core remainder: after the
             // PACK_TOOL_HANDLERS lookup above, `name` can only be

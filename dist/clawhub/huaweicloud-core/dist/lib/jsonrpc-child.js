@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { lookupOnPath, platformHome } from "./dep-resolve.js";
 import { redactSecrets } from "../safety-policy.js";
 // Shared hand-rolled newline-delimited JSON-RPC 2.0 client for managed-child
 // MCP sidecars (open-mcp gateway, gaussdb). Only dist/mcp-server.js may
@@ -218,6 +219,7 @@ export function createManagedSidecar(options) {
             stdio: ['pipe', 'pipe', 'pipe'],
             windowsHide: true,
             cwd: scratchCwd,
+            ...(options.childEnv ? { env: { ...process.env, ...options.childEnv() } } : {}),
         });
         scratch.onChildClose(child, scratchCwd);
         stats.spawns += 1;
@@ -395,4 +397,79 @@ export function extractProxiedToolArgs(args) {
         return { error: `toolArgs must be an object when provided (got ${shape})` };
     }
     return { tool, toolArgs: (rawToolArgs ?? {}) };
+}
+export function resolveSourceModeCommand(env, serverDir, entry) {
+    const repo = (env.HUAWEICLOUD_SUPABASE_REPO ?? '').trim();
+    if (!repo)
+        return null;
+    const exeSuffix = process.platform === 'win32' ? '.exe' : '';
+    const localUv = join(platformHome(env), '.local', 'bin', `uv${exeSuffix}`);
+    const uvBin = existsSync(localUv) ? localUv : (lookupOnPath('uv', env) ?? 'uv');
+    return { command: uvBin, argsPrefix: ['--directory', join(repo, serverDir), 'run', entry] };
+}
+// The list_tools handler over one sidecar accessor: the live surface, ok
+// count and entries, redacted errors.
+export function makeProxyListHandler(list) {
+    return async () => {
+        try {
+            const tools = await list();
+            return { ok: true, count: tools.length, tools };
+        }
+        catch (error) {
+            return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
+        }
+    };
+}
+// The restart handler over one sidecar accessor: recycle + pid/spawns.
+export function makeProxyRestartHandler(restart, note) {
+    return async () => {
+        try {
+            const { pid, spawns } = await restart();
+            return { ok: true, pid, spawns, note };
+        }
+        catch (error) {
+            return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
+        }
+    };
+}
+// The plain call handler: extract the tool/toolArgs boundary, open (spawn
+// errors surface redacted), forward. Packs with pre-forward logic (approval
+// floors, profile switches) write their own and may still reuse this for
+// the tail.
+export function makeProxyCallHandler(deps) {
+    return async (args) => {
+        const parsed = extractProxiedToolArgs(args);
+        if ('error' in parsed)
+            return { ok: false, error: parsed.error };
+        try {
+            await deps.open();
+        }
+        catch (error) {
+            return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
+        }
+        return deps.call(parsed.tool, parsed.toolArgs);
+    };
+}
+// The proxy-pack sidecar constructor: the shared posture every generic
+// proxy pack hangs its child with — one client identity, no devkit-minted
+// spawn args (the child inherits this process's env wholesale), and the
+// pack supplies only the resolution, the not-found guidance, and optionally
+// the childEnv injection. Packs with a real spawn-arg policy (open-mcp's
+// four-flag rule) construct createManagedSidecar directly instead.
+export function createProxyPackSidecar(options) {
+    return createManagedSidecar({
+        prefix: options.prefix,
+        clientName: 'huaweicloud-devkit',
+        resolveCommand: options.resolveCommand,
+        notFoundError: options.notFoundError,
+        spawnArgs: () => [],
+        ...(options.childEnv ? { childEnv: options.childEnv } : {}),
+    });
+}
+// The named per-pack caller over one sidecar: the stable export face every
+// proxy pack's tools.ts hangs its call handler on. The profile-bearing data
+// pack keeps its own wrapper (the switch logic); gaussdb and supabase-mgr
+// are exactly this shell.
+export function makeProxiedCaller(sidecar) {
+    return (name, args, timeoutMs) => sidecar.callTool(name, args, { timeoutMs });
 }

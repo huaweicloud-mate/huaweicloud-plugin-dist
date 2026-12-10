@@ -4,7 +4,6 @@ import { DEPENDENCIES } from "../../lib/dependency-model.js";
 import { resolveDependencyCommand } from "../../lib/dep-resolve.js";
 import { createManagedSidecar, extractProxiedToolArgs } from "../../lib/jsonrpc-child.js";
 import { ensurePackState, packStateDir } from "../../lib/pack-state.js";
-import { redactSecrets } from "../../safety-policy.js";
 // Process-scope singleton for the huaweicloud-open-mcp sidecar, over the
 // shared managed-sidecar family (lib/jsonrpc-child.ts). Ownership: the
 // sidecar belongs to THIS PROCESS, never to an McpServer object. The

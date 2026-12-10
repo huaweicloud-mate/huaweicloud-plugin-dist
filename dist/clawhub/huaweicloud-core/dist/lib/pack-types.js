@@ -19,4 +19,6 @@ export const PACK_IDS = [
     'huaweicloud-open-mcp',
     'secrets',
     'gaussdb',
+    'supabase-mgr',
+    'supabase-data',
 ];

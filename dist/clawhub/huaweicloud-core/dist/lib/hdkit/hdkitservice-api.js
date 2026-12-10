@@ -472,7 +472,7 @@ export async function hdkitDeleteApiKey(keyId) {
 }
 // The voucher endpoints answer failures with a { claimed: false } shape
 // instead of throwing, so the claim flow can warn rather than abort. The
-// three endpoints share the fallback; only the service-unavailable wording
+// four endpoints share the fallback; only the service-unavailable wording
 // differs.
 function voucherFallback(error, unavailableMessage) {
     // 409 门禁（带码或无码）在此出口同折（round 6）：claimed:false 信封 + 门禁
@@ -552,5 +552,14 @@ export async function hdkitCompetitionVoucherClaim(domainId) {
     }
     catch (error) {
         return voucherFallback(error, 'Competition voucher service unavailable, please try again later');
+    }
+}
+export async function hdkitCompetitionPracticeVoucherClaim(domainId) {
+    try {
+        const body = domainId ? { domain_id: domainId } : {};
+        return asRecord(await hdkitRequest('POST', 'competition/practice/voucher/claim', body));
+    }
+    catch (error) {
+        return voucherFallback(error, 'Practice competition voucher service unavailable, please try again later');
     }
 }

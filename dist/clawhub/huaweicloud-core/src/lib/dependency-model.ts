@@ -21,7 +21,14 @@ import { PACK_IDS, type PackId } from './pack-types.ts';
 //   - src/dep/provision.ts      (PACK_DEPENDENCIES — receipt-gated uninstall)
 //   - src/dep/receipts.ts       (DEPENDENCIES/DependencyId — receipt ids)
 
-export const DEPENDENCY_IDS = ['hcloud', 'open-mcp-gateway', 'gaussdb-mcp', 'devbridge'] as const;
+export const DEPENDENCY_IDS = [
+  'hcloud',
+  'open-mcp-gateway',
+  'gaussdb-mcp',
+  'supabase-mgr-mcp',
+  'supabase-data-mcp',
+  'devbridge',
+] as const;
 export type DependencyId = (typeof DEPENDENCY_IDS)[number];
 
 // How a host process locates a binary. The resolution-chain implementation
@@ -118,6 +125,52 @@ export const DEPENDENCIES = {
       respawn: 'on-next-call',
     },
   },
+  'supabase-mgr-mcp': {
+    kind: 'managed-child',
+    title: 'Supabase MCP Server (Mgr)',
+    note: 'RDS Supabase application lifecycle management proxied through a local child of the MCP server (pip package mcp-huaweicloud-rds-supabase-mgr).',
+    resolution: {
+      envBin: 'SUPABASE_MGR_MCP_BIN',
+      candidates: {
+        win32: ['~/.local/bin/mcp-huaweicloud-rds-supabase-mgr.exe'],
+        unix: ['~/.local/bin/mcp-huaweicloud-rds-supabase-mgr'],
+      },
+      fallback: { command: 'uvx', argsPrefix: ['mcp-huaweicloud-rds-supabase-mgr@latest'] },
+    },
+    installPolicy: 'prompt',
+    installHint:
+      'Run: npx huaweicloud-devkit dep install supabase-mgr-mcp (uv/pipx/pip all work; uvx needs no install)',
+    supervision: {
+      owner: 'mcp-server',
+      spawn: 'lazy-on-first-call',
+      lifetime: 'parent-stdin-pipe',
+      escalation: 'sigterm-sigkill-3s',
+      respawn: 'on-next-call',
+    },
+  },
+  'supabase-data-mcp': {
+    kind: 'managed-child',
+    title: 'Supabase MCP Server (Data)',
+    note: 'RDS Supabase data-plane operations proxied through a local child of the MCP server (pip package mcp-huaweicloud-rds-supabase).',
+    resolution: {
+      envBin: 'SUPABASE_DATA_MCP_BIN',
+      candidates: {
+        win32: ['~/.local/bin/mcp-huaweicloud-rds-supabase.exe'],
+        unix: ['~/.local/bin/mcp-huaweicloud-rds-supabase'],
+      },
+      fallback: { command: 'uvx', argsPrefix: ['mcp-huaweicloud-rds-supabase@latest'] },
+    },
+    installPolicy: 'prompt',
+    installHint:
+      'Run: npx huaweicloud-devkit dep install supabase-data-mcp (uv/pipx/pip all work; uvx needs no install)',
+    supervision: {
+      owner: 'mcp-server',
+      spawn: 'lazy-on-first-call',
+      lifetime: 'parent-stdin-pipe',
+      escalation: 'sigterm-sigkill-3s',
+      respawn: 'on-next-call',
+    },
+  },
   devbridge: {
     kind: 'sandbox-resident',
     title: 'DevBridge',
@@ -161,6 +214,11 @@ export const PACK_DEPENDENCIES = {
   discovery: [],
   'huaweicloud-open-mcp': ['open-mcp-gateway'],
   gaussdb: ['gaussdb-mcp'],
+  // The supabase packs resolve the published PyPI packages (uvx fallback):
+  // source-mode is retired now that the upstream packages carry the full tool
+  // surface (0.1.1 = 58/35 tools, verified live).
+  'supabase-mgr': ['supabase-mgr-mcp'],
+  'supabase-data': ['supabase-data-mcp'],
   secrets: [],
 } as const satisfies Record<PackId, readonly DependencyId[]>;
 
@@ -234,11 +292,18 @@ export interface ParsedPacksEnv {
 // (env, `packs enable`, or the session-scoped packs_configure), so the pack
 // is disabled by default, never removed. huaweicloud-open-mcp carries a
 // local gateway sidecar and delegated authorization (its own policy file);
-// gaussdb spawns a Python child with write-capable cloud tools. Shipping
-// both off by default keeps the out-of-box footprint lean while the
-// explicit opt-in path stays one line away. Everything else keeps its
-// current default-on behavior.
-export const DEFAULT_OFF_PACKS: readonly PackId[] = ['huaweicloud-open-mcp', 'gaussdb'];
+// gaussdb spawns a Python child with write-capable cloud tools; the two
+// supabase packs each spawn a Python child (mgr: account-level cloud writes
+// under a two-phase confirmation model; data: per-app data-plane binding
+// with a bypasses-RLS service-role key). Shipping all four off by default
+// keeps the out-of-box footprint lean while the explicit opt-in path stays
+// one line away. Everything else keeps its current default-on behavior.
+export const DEFAULT_OFF_PACKS: readonly PackId[] = [
+  'huaweicloud-open-mcp',
+  'gaussdb',
+  'supabase-mgr',
+  'supabase-data',
+];
 
 // The enabled set an unset/blank DEVKIT_PACKS resolves to: PACK_IDS minus
 // DEFAULT_OFF_PACKS, already closed (core is force-included by construction —

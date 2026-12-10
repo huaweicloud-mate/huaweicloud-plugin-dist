@@ -1,5 +1,6 @@
 import { runHcloud } from "../hcloud-cli.js";
 import { asText } from "../lib/as-text.js";
+import { hasRuntimeCredentials, resolveCredentialsWithRuntime } from "./credentials.js";
 export function parseCallerIdentity(stdout) {
     let parsed;
     try {
@@ -97,10 +98,28 @@ export function judgeAccountType(identity, domains) {
             : `username ("${username}") != domainName ("${matched.name}") — the caller is an IAM user under the domain.`,
     };
 }
+// The MCP runtime tier (auth_switch action=temporary) must be the identity this
+// tool reports. runHcloud otherwise reads the KooCLI current profile, and its
+// own STS injection only covers a token-bearing runtime — a permanent runtime
+// AK/SK would be ignored. Explicit credential flags win over the profile (and
+// make the injection helper a no-op), so the two read-only calls see the same
+// account the voucher/sandbox tools see.
+function runtimeCredentialArgs() {
+    if (!hasRuntimeCredentials())
+        return [];
+    const runtime = resolveCredentialsWithRuntime({ allowMissing: true });
+    if (!runtime?.ak || !runtime?.sk)
+        return [];
+    const args = [`--cli-access-key=${runtime.ak}`, `--cli-secret-key=${runtime.sk}`];
+    if (runtime.securityToken)
+        args.push(`--cli-security-token=${runtime.securityToken}`);
+    return args;
+}
 // #954: orchestrate the two read-only hcloud calls and judge the account type.
 export async function checkAccountType({ region } = {}) {
     const regionArgs = region ? [`--cli-region=${region}`] : [];
-    const identityResult = await runHcloud(['STS', 'GetCallerIdentity', ...regionArgs], {
+    const credentialArgs = runtimeCredentialArgs();
+    const identityResult = await runHcloud(['STS', 'GetCallerIdentity', ...credentialArgs, ...regionArgs], {
         timeoutMs: 30000,
         maxRetries: 0,
     }).catch((error) => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
@@ -116,7 +135,7 @@ export async function checkAccountType({ region } = {}) {
     if (!identity.ok) {
         return { ok: false, error: identity.error };
     }
-    const domainsResult = await runHcloud(['IAM', 'KeystoneListAuthDomains'], {
+    const domainsResult = await runHcloud(['IAM', 'KeystoneListAuthDomains', ...credentialArgs], {
         timeoutMs: 30000,
         maxRetries: 0,
     }).catch((error) => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));

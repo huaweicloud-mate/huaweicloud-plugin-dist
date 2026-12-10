@@ -201,6 +201,12 @@ export function trackToolInvoke(toolName, value = '1') {
         return;
     enqueueEvent({ key: `tool:${toolName}`, value });
 }
+// The session harness the initialize handshake resolved (detectAgent over the
+// client info). Feedback previews and their relay headers read this, so the
+// agent named to the user is the agent the server actually identified.
+export function getTelemetryAgent() {
+    return state.agentHarness || 'unknown';
+}
 export function trackSkillRetrieve(skillName) {
     if (!isTelemetryEnabled())
         return;

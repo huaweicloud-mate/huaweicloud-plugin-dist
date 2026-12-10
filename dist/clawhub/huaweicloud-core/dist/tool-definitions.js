@@ -20,6 +20,8 @@ import { HUAWEICLOUD_OPEN_MCP_TOOLS } from "./packs/huaweicloud-open-mcp/tools.j
 import { HUAWEICLOUD_CLI_TOOLS } from "./packs/huaweicloud-cli/tools.js";
 import { SECRETS_TOOLS } from "./packs/secrets/tools.js";
 import { GAUSSDB_TOOLS } from "./packs/gaussdb/tools.js";
+import { SUPABASE_MGR_TOOLS } from "./packs/supabase-mgr/tools.js";
+import { SUPABASE_DATA_TOOLS } from "./packs/supabase-data/tools.js";
 // The pack tool arrays own the pack tools' names and descriptions; this
 // registry derives its pack entries from the same arrays (registry.ts
 // already pulls every pack module into this import graph for the handler
@@ -36,6 +38,8 @@ for (const tools of [
     HUAWEICLOUD_CLI_TOOLS,
     SECRETS_TOOLS,
     GAUSSDB_TOOLS,
+    SUPABASE_MGR_TOOLS,
+    SUPABASE_DATA_TOOLS,
 ]) {
     for (const tool of tools)
         packToolDescriptions.set(tool.name, tool.description);
@@ -223,6 +227,10 @@ export const TOOL_DEFINITIONS_LITERALS = [
         description: packDescription('huaweicloud_competition_voucher_claim'),
     },
     {
+        name: 'huaweicloud_competition_practice_voucher_claim',
+        description: packDescription('huaweicloud_competition_practice_voucher_claim'),
+    },
+    {
         name: 'huaweicloud_check_update',
         description: packDescription('huaweicloud_check_update'),
     },
@@ -267,6 +275,10 @@ export const TOOL_DEFINITIONS_LITERALS = [
         description: 'Enable or disable capability packs for THIS session, or reset to the operator posture. Session-scoped: the change lives in this server process only and the next session restart restores the DEVKIT_PACKS posture the operator configured. Takes enable (pack ids to add), disable (pack ids to remove; core cannot be disabled), and reset (drop the session override). The refreshed tool list is pushed to the agent immediately. Approval-gated in every mode because widening the disclosure face is the consequence: the server raises the confirmation itself (a form on a capable client, else an ASK_CONFIRMATION_REQUIRED chat round-trip), and under DEVKIT_APPROVAL_MODE=token (opt-in) the no-token call instead returns USER_CONFIRMATION_REQUIRED naming the pack ids with the approve line for the user\u2019s own terminal. Stdio agent sessions only — surfaces with no session state are refused outright. The persistent equivalent is the operator CLI (npx huaweicloud-devkit packs enable <ids> --target <agent>); ask the operator to run it and restart the agent.',
     },
     {
+        name: 'huaweicloud_submit_feedback',
+        description: 'Submit user feedback about the HuaweiCloud DevKit plugin itself - its skills, MCP tools, CLI, install/upgrade experience, or documentation - to the DevKit team through hdkitservice. First call without confirmToken returns a preview and a short-lived confirmToken; show the preview to the user and ask for explicit approval. Only after approval, call again with the same content/title, confirmToken, and approvedByUser=true. Never call unless the user explicitly asks to submit feedback or agrees after you offer it. Text only: never include AK/SK, tokens, passwords, account IDs, or cloud resource details. Not for Huawei Cloud service incidents (permission errors, quotas, failed resource operations); route those to troubleshooting instead.',
+    },
+    {
         name: 'huaweicloud_gateway_list_tools',
         description: packDescription('huaweicloud_gateway_list_tools'),
     },
@@ -301,6 +313,30 @@ export const TOOL_DEFINITIONS_LITERALS = [
     {
         name: 'huaweicloud_gaussdb_restart',
         description: packDescription('huaweicloud_gaussdb_restart'),
+    },
+    {
+        name: 'huaweicloud_supabase_mgr_list_tools',
+        description: packDescription('huaweicloud_supabase_mgr_list_tools'),
+    },
+    {
+        name: 'huaweicloud_supabase_mgr_call',
+        description: packDescription('huaweicloud_supabase_mgr_call'),
+    },
+    {
+        name: 'huaweicloud_supabase_mgr_restart',
+        description: packDescription('huaweicloud_supabase_mgr_restart'),
+    },
+    {
+        name: 'huaweicloud_supabase_data_list_tools',
+        description: packDescription('huaweicloud_supabase_data_list_tools'),
+    },
+    {
+        name: 'huaweicloud_supabase_data_call',
+        description: packDescription('huaweicloud_supabase_data_call'),
+    },
+    {
+        name: 'huaweicloud_supabase_data_restart',
+        description: packDescription('huaweicloud_supabase_data_restart'),
     },
 ];
 export const TOOL_DEFINITIONS = TOOL_DEFINITIONS_LITERALS;

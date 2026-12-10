@@ -120,6 +120,16 @@ export function serviceCatalog(intent = '') {
             services: ['GaussDB'],
         },
         {
+            keywords: ['supabase', 'rds supabase', 'supabase应用', 'supabase应用管理', 'baas', 'postgrest', 'gotrue'],
+            skills: [
+                'huawei-cloud-rds-supabase-mgr',
+                'huawei-cloud-rds-supabase',
+                'huawei-cloud-rds-supabase-usage',
+                'huawei-cloud-rds-supabase-best-practices',
+            ],
+            services: ['RDS Supabase'],
+        },
+        {
             keywords: [
                 'iam',
                 'permission',
@@ -252,7 +262,20 @@ export function serviceCatalog(intent = '') {
             services: [],
         },
         {
-            keywords: ['voucher', 'coupon', 'incentive', 'credit', '领券', '代金券', '优惠券', '激励金', '领取'],
+            keywords: [
+                'voucher',
+                'coupon',
+                'incentive',
+                'credit',
+                '领券',
+                '代金券',
+                '优惠券',
+                '激励金',
+                '领取',
+                '实践赛',
+                '华为开发者大赛实践赛',
+                '实践赛代金券',
+            ],
             skills: ['huawei-voucher'],
             services: ['Incentive Voucher'],
         },
