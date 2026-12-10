@@ -1,6 +1,6 @@
 {
-  "checkedAt": "2026-12-07T14:43:00.095Z",
-  "devkitVersion": "2.0.1",
+  "checkedAt": "2026-12-10T20:00:23.380Z",
+  "devkitVersion": "2.0.2",
   "requirements": {
     "node": ">=22.19",
     "pythonScripts": 13,
