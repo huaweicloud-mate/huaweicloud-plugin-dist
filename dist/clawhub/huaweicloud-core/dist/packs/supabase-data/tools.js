@@ -1,6 +1,7 @@
 // AI生成
 import { z } from 'zod';
-import { extractProxiedToolArgs, makeProxyListHandler, makeProxyRestartHandler } from "../../lib/jsonrpc-child.js";
+import { extractProxiedToolArgs, makeProxyRestartHandler } from "../../lib/jsonrpc-child.js";
+import { diagnoseSupabaseDataConfig, listToolsWithConfigDiagnosis } from "../../lib/supabase-config-diagnostics.js";
 import { redactSecrets } from "../../safety-policy.js";
 import { callSupabaseDataTool, listSupabaseDataTools, openSupabaseDataSidecar, restartSupabaseDataSidecar, } from "./sidecar.js";
 // Three tools over the supabase-data MCP child: the generic call face (35
@@ -25,6 +26,11 @@ const dataCallSchema = z.looseObject({
         .optional()
         .describe("Optional binding profile name from supabase-bindings.json. Omit for the default profile; switching profiles recycles the child with that app's gateway URL and keys."),
 });
+// The list face doubles as the read-only binding diagnosis (#1256 D2):
+// bindings path/validity and profile names on every call, no shell probing.
+async function handleSupabaseDataListTools() {
+    return listToolsWithConfigDiagnosis(diagnoseSupabaseDataConfig(), listSupabaseDataTools);
+}
 async function handleSupabaseDataCall(args) {
     const parsed = extractProxiedToolArgs(args);
     if ('error' in parsed)
@@ -42,9 +48,9 @@ async function handleSupabaseDataCall(args) {
 export const SUPABASE_DATA_TOOLS = [
     {
         name: 'huaweicloud_supabase_data_list_tools',
-        description: "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports — 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
+        description: "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports. The response also carries a `config` diagnosis (bindings path/validity, profile names) so you never need printenv or shell to decide whether the pack is configured — 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
         schema: dataListToolsSchema,
-        handler: makeProxyListHandler(listSupabaseDataTools),
+        handler: handleSupabaseDataListTools,
     },
     {
         name: 'huaweicloud_supabase_data_call',
@@ -65,7 +71,7 @@ export const SUPABASE_DATA_TOOL_SCHEMAS = {
     huaweicloud_supabase_data_restart: dataRestartSchema,
 };
 export const SUPABASE_DATA_TOOL_HANDLERS = {
-    huaweicloud_supabase_data_list_tools: makeProxyListHandler(listSupabaseDataTools),
+    huaweicloud_supabase_data_list_tools: handleSupabaseDataListTools,
     huaweicloud_supabase_data_call: handleSupabaseDataCall,
     huaweicloud_supabase_data_restart: makeProxyRestartHandler(restartSupabaseDataSidecar, 'supabase-data child recycled; an upgraded checkout is now active'),
 };

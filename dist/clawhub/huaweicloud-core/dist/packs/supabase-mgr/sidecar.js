@@ -1,10 +1,9 @@
-import { join } from 'node:path';
 import { readGlobalCredentialsStrict } from "../../auth/credentials.js";
 import { asCredentialRecord } from "../../lib/credentials.js";
-import { DEPENDENCIES } from "../../lib/dependency-model.js";
+import { DEPENDENCIES, uvBootstrapHint } from "../../lib/dependency-model.js";
 import { resolveDependencyCommand } from "../../lib/dep-resolve.js";
 import { createProxyPackSidecar, makeProxiedCaller } from "../../lib/jsonrpc-child.js";
-import { huaweiConfigBase } from "../../lib/state-dir.js";
+import { supabaseMgrRequestsFile } from "../../lib/supabase-config-diagnostics.js";
 import { redactSecrets } from "../../safety-policy.js";
 // Process-scope singleton for the supabase-mgr MCP sidecar, over the shared
 // managed-sidecar family (lib/jsonrpc-child.ts). The child belongs to THIS
@@ -24,17 +23,22 @@ export function resolveSupabaseMgrCommand(env = process.env) {
     const resolved = resolveDependencyCommand(DEPENDENCIES['supabase-mgr-mcp'].resolution, env);
     if (!resolved)
         return null;
-    return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
+    return {
+        command: resolved.command,
+        argsPrefix: [...resolved.argsPrefix],
+        // The uvx fallback needs the extended handshake window (a cold uvx
+        // downloads the package before the server answers initialize).
+        fallbackTier: resolved.tier === 'fallback',
+    };
 }
 // The sensitive-requests registry default: the operator may set
 // HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE explicitly; otherwise the
 // devkit config tree's supabase-requests.json (the path the existing
-// rds-supabase-mgr-mcp.ps1 wrapper already uses).
+// rds-supabase-mgr-mcp.ps1 wrapper already uses). The path derivation is
+// shared with the read-only diagnosis (lib/supabase-config-diagnostics.ts)
+// so the injected value and the reported value can never disagree.
 export function resolveMgrRequestsFile(env = process.env) {
-    const explicit = (env.HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE ?? '').trim();
-    if (explicit)
-        return explicit;
-    return join(huaweiConfigBase(env), 'supabase-requests.json');
+    return supabaseMgrRequestsFile(env).path;
 }
 // Child env, evaluated per spawn: S1 credential propagation + requests-file
 // default. Throws with actionable guidance when S1 is missing — the child
@@ -68,7 +72,7 @@ export function supabaseMgrChildEnv(env = process.env) {
 const sidecar = createProxyPackSidecar({
     prefix: 'supabase-mgr-',
     resolveCommand: () => resolveSupabaseMgrCommand(),
-    notFoundError: 'supabase-mgr server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase-mgr`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase-mgr` also works). SUPABASE_MGR_MCP_BIN can point at the server entry directly.',
+    notFoundError: `supabase-mgr server not found. Install it with pip (\`pip install mcp-huaweicloud-rds-supabase-mgr\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-rds-supabase-mgr\` also works). SUPABASE_MGR_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
     childEnv: () => supabaseMgrChildEnv(),
 });
 export function openSupabaseMgrSidecar() {

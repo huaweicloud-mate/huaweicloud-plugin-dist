@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEPENDENCIES } from "../../lib/dependency-model.js";
+import { DEPENDENCIES, uvBootstrapHint } from "../../lib/dependency-model.js";
 import { platformHome, resolveDependencyCommand } from "../../lib/dep-resolve.js";
 import { createManagedSidecar, makeProxyListHandler, makeProxyRestartHandler, } from "../../lib/jsonrpc-child.js";
-import { huaweiConfigBase } from "../../lib/state-dir.js";
+import { supabaseDataBindingsFile } from "../../lib/supabase-config-diagnostics.js";
 import { redactSecrets } from "../../safety-policy.js";
 // Process-scope singleton for the supabase-data MCP sidecar, over the shared
 // managed-sidecar family. The child resolves the published PyPI package
@@ -23,11 +23,19 @@ export function resolveSupabaseDataCommand(env = process.env) {
     const resolved = resolveDependencyCommand(DEPENDENCIES['supabase-data-mcp'].resolution, env);
     if (!resolved)
         return null;
-    return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
+    return {
+        command: resolved.command,
+        argsPrefix: [...resolved.argsPrefix],
+        // The uvx fallback needs the extended handshake window (a cold uvx
+        // downloads the package before the server answers initialize).
+        fallbackTier: resolved.tier === 'fallback',
+    };
 }
+// The binding-file path derivation is shared with the read-only diagnosis
+// (lib/supabase-config-diagnostics.ts): one source for the injected value and
+// the reported value.
 export function bindingsFilePath(env = process.env) {
-    const explicit = (env.HUAWEICLOUD_MCP_RDS_SUPABASE_BINDINGS_FILE ?? '').trim();
-    return explicit || join(huaweiConfigBase(env), 'supabase-bindings.json');
+    return supabaseDataBindingsFile(env).path;
 }
 function readKeyRef(env, value, fileRef, label, profileName) {
     const inline = (value ?? '').trim();
@@ -86,7 +94,7 @@ const sidecar = createManagedSidecar({
     prefix: 'supabase-data-',
     clientName: 'huaweicloud-devkit',
     resolveCommand: () => resolveSupabaseDataCommand(),
-    notFoundError: 'supabase-data server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase` also works). SUPABASE_DATA_MCP_BIN can point at the server entry directly.',
+    notFoundError: `supabase-data server not found. Install it with pip (\`pip install mcp-huaweicloud-rds-supabase\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-rds-supabase\` also works). SUPABASE_DATA_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
     spawnArgs: () => [],
     childEnv: () => supabaseDataChildEnv(currentProfile),
 });

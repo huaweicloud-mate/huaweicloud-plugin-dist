@@ -1,4 +1,4 @@
-import { DEPENDENCIES } from "../../lib/dependency-model.js";
+import { DEPENDENCIES, uvBootstrapHint } from "../../lib/dependency-model.js";
 import { resolveDependencyCommand } from "../../lib/dep-resolve.js";
 import { createProxyPackSidecar, makeProxiedCaller } from "../../lib/jsonrpc-child.js";
 // Process-scope singleton for the gaussdb MCP sidecar, over the shared
@@ -25,7 +25,13 @@ export function resolveGaussdbCommand(env = process.env) {
     const resolved = resolveDependencyCommand(DEPENDENCIES['gaussdb-mcp'].resolution, env);
     if (!resolved)
         return null;
-    return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
+    return {
+        command: resolved.command,
+        argsPrefix: [...resolved.argsPrefix],
+        // The uvx fallback needs the extended handshake window (a cold uvx
+        // downloads the package before the server answers initialize).
+        fallbackTier: resolved.tier === 'fallback',
+    };
 }
 // The devkit's spawn-arg policy for the gaussdb child. The server takes no
 // devkit-minted flags: its behavior surface is environment variables it
@@ -40,7 +46,7 @@ export function resolveGaussdbSpawnArgs(_env = process.env) {
 export const gaussdbSidecar = createProxyPackSidecar({
     prefix: 'gaussdb-mcp-',
     resolveCommand: () => resolveGaussdbCommand(),
-    notFoundError: 'gaussdb MCP server not found. Install it with pip (`pip install mcp-huaweicloud-gaussdb`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-gaussdb` also works). GAUSSDB_MCP_BIN can point at the server entry directly.',
+    notFoundError: `gaussdb MCP server not found. Install it with pip (\`pip install mcp-huaweicloud-gaussdb\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-gaussdb\` also works). GAUSSDB_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
 });
 // Test hooks, same convention as the open-mcp sidecar. lastPid records the
 // most recent spawn attempt's child pid so tests can assert orphan-freedom

@@ -46792,6 +46792,26 @@ function getProxyUrlForTarget(targetUrl) {
     return null;
   return settings.proxyUrl || null;
 }
+function stripIpv6Brackets(entry) {
+  if (!entry.startsWith("["))
+    return entry;
+  const close = entry.indexOf("]");
+  if (close <= 1)
+    return null;
+  return entry.slice(1, close) + entry.slice(close + 1);
+}
+function normalizeNoProxy(value) {
+  const entries = [];
+  for (const raw of String(value ?? "").split(/[, ]/)) {
+    const trimmed = raw.trim();
+    if (!trimmed)
+      continue;
+    const normalized = stripIpv6Brackets(trimmed);
+    if (normalized && !entries.includes(normalized))
+      entries.push(normalized);
+  }
+  return entries.join(",");
+}
 var init_proxy_bypass = __esm({
   "plugins/huaweicloud-core/dist.new/proxy/proxy-bypass.js"() {
     "use strict";
@@ -46806,6 +46826,7 @@ __export(proxy_config_exports, {
   clearProxyConfig: () => clearProxyConfig,
   getProxySettings: () => getProxySettings,
   getProxyUrlForTarget: () => getProxyUrlForTarget,
+  normalizeNoProxy: () => normalizeNoProxy,
   proxyConfigPath: () => proxyConfigPath,
   readProxyConfig: () => readProxyConfig,
   shouldBypassProxy: () => shouldBypassProxy,
@@ -47737,6 +47758,10 @@ var init_pack_types = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/lib/dependency-model.js
+function uvBootstrapHint() {
+  const install = process.platform === "win32" ? "winget install astral-sh.uv (or PowerShell: irm https://astral.sh/uv/install.ps1 | iex)" : "curl -LsSf https://astral.sh/uv/install.sh | sh";
+  return `uv alone is enough \u2014 it needs no Python preinstalled and brings its own interpreter. Install it with \`${install}\`, then run: npx huaweicloud-devkit dep install <ids>`;
+}
 function closeEnablement(requested, requires) {
   const requestedSet = new Set(requested);
   const enabled = new Set(requestedSet);
@@ -47893,12 +47918,7 @@ var init_dependency_model = __esm({
       }
     };
     PACK_REQUIRES = {};
-    DEFAULT_OFF_PACKS = [
-      "huaweicloud-open-mcp",
-      "gaussdb",
-      "supabase-mgr",
-      "supabase-data"
-    ];
+    DEFAULT_OFF_PACKS = ["huaweicloud-open-mcp"];
   }
 });
 
@@ -59211,6 +59231,79 @@ var init_hcloud_sts = __esm({
   }
 });
 
+// plugins/huaweicloud-core/dist.new/lib/hcloud-param-guards.js
+function parseContext(args) {
+  if (args.length < 2)
+    return null;
+  return { service: args[0], operation: args[1], args };
+}
+function flagValue(args, key) {
+  const prefix = `--${key}=`;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === `--${key}`)
+      return args[i + 1] ?? "";
+    if (arg.startsWith(prefix))
+      return arg.slice(prefix.length);
+  }
+  return void 0;
+}
+function vpcDeleteSubnetWarnings(ctx2) {
+  if (ctx2.service.toUpperCase() !== "VPC" || ctx2.operation !== VPC_DELETE_SUBNET)
+    return [];
+  const warnings = [];
+  if (flagValue(ctx2.args, "vpc_subnet_id") !== void 0) {
+    warnings.push("VPC DeleteSubnet does not accept --vpc_subnet_id (KooCLI rejects it as an unknown parameter). Use --vpc_id=<id> --subnet_id=<id> instead.");
+  }
+  if (flagValue(ctx2.args, "vpc_id") === void 0) {
+    warnings.push("VPC DeleteSubnet requires --vpc_id=<id> in addition to --subnet_id=<id>.");
+  }
+  if (flagValue(ctx2.args, "subnet_id") === void 0) {
+    warnings.push("VPC DeleteSubnet requires --subnet_id=<id>.");
+  }
+  return warnings;
+}
+function bssRegionWarnings(ctx2) {
+  if (ctx2.service.toUpperCase() !== "BSS")
+    return [];
+  const region = flagValue(ctx2.args, "cli-region");
+  if (region === BSS_REGION)
+    return [];
+  return [
+    region === void 0 ? `BSS operations only support --cli-region=${BSS_REGION} in KooCLI; add it explicitly (the billing data itself covers all regions).` : `BSS operations only support --cli-region=${BSS_REGION}; got --cli-region=${region}.`
+  ];
+}
+function bssOperationWarnings(ctx2) {
+  if (ctx2.service.toUpperCase() !== "BSS")
+    return [];
+  const operation = ctx2.operation;
+  if (operation === "ListCustomersBalancesDetail") {
+    return [
+      'BSS ListCustomersBalancesDetail is a partner-only API (resale customers); a customer account gets "domain_id has no access". Use ListCustomerAccountChangeRecords with --balance_type for the account balance/change view.'
+    ];
+  }
+  if (operation === "ListCustomerAccountChangeRecords" && flagValue(ctx2.args, "balance_type") === void 0) {
+    return [
+      "BSS ListCustomerAccountChangeRecords requires --balance_type (KooCLI rejects the call without it). Use BALANCE_TYPE_DEBIT for the cash account, BALANCE_TYPE_CREDIT for the credit account, or BALANCE_TYPE_COUPON for the coupon dimension."
+    ];
+  }
+  return [];
+}
+function hcloudParamGuardWarnings(args) {
+  const ctx2 = parseContext(args);
+  if (!ctx2)
+    return [];
+  return [...vpcDeleteSubnetWarnings(ctx2), ...bssRegionWarnings(ctx2), ...bssOperationWarnings(ctx2)];
+}
+var VPC_DELETE_SUBNET, BSS_REGION;
+var init_hcloud_param_guards = __esm({
+  "plugins/huaweicloud-core/dist.new/lib/hcloud-param-guards.js"() {
+    "use strict";
+    VPC_DELETE_SUBNET = "DeleteSubnet";
+    BSS_REGION = "cn-north-1";
+  }
+});
+
 // plugins/huaweicloud-core/dist.new/hcloud-sg-preflight.js
 import { spawnSync as spawnSync10 } from "node:child_process";
 function asPortText(value) {
@@ -59405,6 +59498,7 @@ function planHcloudCommand(args, options = {}) {
   const redactedArgs = normalizedArgs.map((arg) => redactSecrets(arg));
   const command = ["hcloud", ...normalizedArgs.map((raw, i) => redactedCommandArg(raw, redactedArgs[i] ?? ""))].join(" ");
   const warnings = planningWarnings(normalizedArgs);
+  warnings.push(...hcloudParamGuardWarnings(normalizedArgs));
   if (stripped !== null)
     warnings.unshift(leadingBinWarning(stripped));
   const obsHint = obsWriteHint(normalizedArgs);
@@ -59485,6 +59579,7 @@ var init_hcloud_plan = __esm({
     init_tokens();
     init_approval_tokens();
     init_supplemental_redaction();
+    init_hcloud_param_guards();
     init_hcloud_obs_redact();
     init_hcloud_sg_preflight();
     init_hcloud_triage();
@@ -62286,6 +62381,15 @@ function createScratchCwdBookkeeping(prefix) {
     onChildClose: (child, dir) => child.on("close", () => removeScratchCwd(dir))
   };
 }
+function managedChildEnv(extra = {}, base = process.env) {
+  const env = { ...base, ...extra };
+  for (const key of ["NO_PROXY", "no_proxy"]) {
+    const raw = env[key];
+    if (typeof raw === "string" && raw.trim())
+      env[key] = normalizeNoProxy(raw);
+  }
+  return env;
+}
 function createManagedSidecar(options) {
   const scratch = createScratchCwdBookkeeping(options.prefix);
   const stats = { spawns: 0, lastPid: null };
@@ -62302,7 +62406,14 @@ function createManagedSidecar(options) {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       cwd: scratchCwd,
-      ...options.childEnv ? { env: { ...process.env, ...options.childEnv() } } : {}
+      // Every managed child gets the environment through the one
+      // normalizing seam: the Python MCP servers parse NO_PROXY
+      // themselves and reject bracket IPv6 entries (`[::1]` arrives as
+      // host:port and mangles to `Invalid port ':1]'`). Cleaning here —
+      // not per pack — keeps packs that inherit wholesale (open-mcp,
+      // gaussdb) and packs that inject extra env (supabase) on the same
+      // policy.
+      env: managedChildEnv(options.childEnv ? options.childEnv() : {})
     });
     scratch.onChildClose(child, scratchCwd);
     stats.spawns += 1;
@@ -62315,9 +62426,12 @@ function createManagedSidecar(options) {
       }
     };
     try {
-      await sidecar4.handshake(options.clientName, "1.0.0");
+      await sidecar4.handshake(options.clientName, "1.0.0", server.fallbackTier ? HANDSHAKE_TIMEOUT_FALLBACK_MS : HANDSHAKE_TIMEOUT_MS);
     } catch (error62) {
       sidecar4.kill();
+      if (server.fallbackTier && error62 instanceof Error && /timed out/.test(error62.message)) {
+        throw new Error(`${error62.message}. The uvx fallback may still have been downloading the package on this first use; retry the call (the cache is warm now), or run \`npx huaweicloud-devkit dep install\` for a persistent install that removes the wait.`, { cause: error62 });
+      }
       throw error62;
     }
     return sidecar4;
@@ -62496,13 +62610,15 @@ function createProxyPackSidecar(options) {
 function makeProxiedCaller(sidecar4) {
   return (name, args, timeoutMs) => sidecar4.callTool(name, args, { timeoutMs });
 }
-var HANDSHAKE_TIMEOUT_MS, SIDECAR_CALL_TIMEOUT_MS, STDERR_TAIL_LIMIT, SIGKILL_ESCALATION_MS, STOP_GRACE_MS, JsonRpcChild;
+var HANDSHAKE_TIMEOUT_MS, HANDSHAKE_TIMEOUT_FALLBACK_MS, SIDECAR_CALL_TIMEOUT_MS, STDERR_TAIL_LIMIT, SIGKILL_ESCALATION_MS, STOP_GRACE_MS, JsonRpcChild;
 var init_jsonrpc_child = __esm({
   "plugins/huaweicloud-core/dist.new/lib/jsonrpc-child.js"() {
     "use strict";
     init_dep_resolve();
+    init_proxy_config();
     init_safety_policy();
     HANDSHAKE_TIMEOUT_MS = 2e4;
+    HANDSHAKE_TIMEOUT_FALLBACK_MS = 12e4;
     SIDECAR_CALL_TIMEOUT_MS = 6e4;
     STDERR_TAIL_LIMIT = 4096;
     SIGKILL_ESCALATION_MS = 3e3;
@@ -62623,12 +62739,12 @@ var init_jsonrpc_child = __esm({
           });
         });
       }
-      async handshake(clientName, clientVersion) {
+      async handshake(clientName, clientVersion, timeoutMs = HANDSHAKE_TIMEOUT_MS) {
         await this.request("initialize", {
           protocolVersion: "2025-03-26",
           capabilities: {},
           clientInfo: { name: clientName, version: clientVersion }
-        }, HANDSHAKE_TIMEOUT_MS);
+        }, timeoutMs);
         this.notify("notifications/initialized");
       }
       async call(name, args, timeoutMs = SIDECAR_CALL_TIMEOUT_MS) {
@@ -62645,7 +62761,11 @@ function resolveGatewayCommand(env = process.env) {
   const resolved2 = resolveDependencyCommand(DEPENDENCIES["open-mcp-gateway"].resolution, env);
   if (!resolved2)
     return null;
-  return { command: resolved2.command, argsPrefix: [...resolved2.argsPrefix] };
+  return {
+    command: resolved2.command,
+    argsPrefix: [...resolved2.argsPrefix],
+    fallbackTier: resolved2.tier === "fallback"
+  };
 }
 function resolveGatewaySpawnArgs(env = process.env) {
   for (const key of ["HUAWEICLOUD_MCP_POLICY_FILE", "HUAWEICLOUD_MCP_AUDIT_FILE"]) {
@@ -62710,7 +62830,7 @@ var init_sidecar = __esm({
       prefix: "openmcp-gw-",
       clientName: "huaweicloud-devkit",
       resolveCommand: () => resolveGatewayCommand(),
-      notFoundError: "huaweicloud-open-mcp gateway not found. Install it with pip (`pip install huaweicloud-open-mcp`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install huaweicloud-open-mcp` also works). OPENMCP_BIN can point at the gateway binary directly.",
+      notFoundError: `huaweicloud-open-mcp gateway not found. Install it with pip (\`pip install huaweicloud-open-mcp\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install huaweicloud-open-mcp\` also works). OPENMCP_BIN can point at the gateway binary directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
       spawnArgs: () => {
         const plan = resolveGatewaySpawnArgs();
         if (plan.provision) {
@@ -63134,7 +63254,13 @@ function resolveGaussdbCommand(env = process.env) {
   const resolved2 = resolveDependencyCommand(DEPENDENCIES["gaussdb-mcp"].resolution, env);
   if (!resolved2)
     return null;
-  return { command: resolved2.command, argsPrefix: [...resolved2.argsPrefix] };
+  return {
+    command: resolved2.command,
+    argsPrefix: [...resolved2.argsPrefix],
+    // The uvx fallback needs the extended handshake window (a cold uvx
+    // downloads the package before the server answers initialize).
+    fallbackTier: resolved2.tier === "fallback"
+  };
 }
 async function listGaussdbTools() {
   return gaussdbSidecar.listTools();
@@ -63155,7 +63281,7 @@ var init_sidecar2 = __esm({
     gaussdbSidecar = createProxyPackSidecar({
       prefix: "gaussdb-mcp-",
       resolveCommand: () => resolveGaussdbCommand(),
-      notFoundError: "gaussdb MCP server not found. Install it with pip (`pip install mcp-huaweicloud-gaussdb`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-gaussdb` also works). GAUSSDB_MCP_BIN can point at the server entry directly."
+      notFoundError: `gaussdb MCP server not found. Install it with pip (\`pip install mcp-huaweicloud-gaussdb\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-gaussdb\` also works). GAUSSDB_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`
     });
     callGaussdbTool = makeProxiedCaller(gaussdbSidecar);
   }
@@ -63228,19 +63354,133 @@ var init_pack10 = __esm({
   }
 });
 
-// plugins/huaweicloud-core/dist.new/packs/supabase-mgr/sidecar.js
+// plugins/huaweicloud-core/dist.new/lib/supabase-config-diagnostics.js
+import { existsSync as existsSync34, lstatSync as lstatSync3, readFileSync as readFileSync32, statSync as statSync10 } from "node:fs";
 import { join as join45 } from "node:path";
+function supabaseMgrRequestsFile(env = process.env) {
+  const explicit = (env[SUPABASE_MGR_REQUESTS_FILE_ENV] ?? "").trim();
+  if (explicit)
+    return { path: explicit, source: "env" };
+  return { path: join45(huaweiConfigBase(env), "supabase-requests.json"), source: "default" };
+}
+function supabaseDataBindingsFile(env = process.env) {
+  const explicit = (env[SUPABASE_DATA_BINDINGS_FILE_ENV] ?? "").trim();
+  if (explicit)
+    return { path: explicit, source: "env" };
+  return { path: join45(huaweiConfigBase(env), "supabase-bindings.json"), source: "default" };
+}
+function diagnoseJsonFile(resolved2, options) {
+  const result = {
+    path: resolved2.path,
+    source: resolved2.source,
+    exists: false,
+    valid: false,
+    issues: []
+  };
+  if (!existsSync34(resolved2.path)) {
+    result.issues.push("file does not exist");
+    return result;
+  }
+  try {
+    const linkStat = lstatSync3(resolved2.path);
+    if (linkStat.isSymbolicLink())
+      result.issues.push("path is a symbolic link (refused: point it at a real file)");
+    const stat = statSync10(resolved2.path);
+    result.exists = stat.isFile();
+    if (!stat.isFile()) {
+      result.issues.push("path is not a regular file");
+      return result;
+    }
+    result.sizeBytes = stat.size;
+    result.mode = (stat.mode & 511).toString(8).padStart(3, "0");
+    if (options.maxBytes !== void 0 && stat.size > options.maxBytes) {
+      result.issues.push(`file exceeds the ${options.maxBytes} byte limit`);
+    }
+    if (options.requirePrivateMode && process.platform !== "win32" && (stat.mode & 63) !== 0) {
+      result.issues.push(`file permissions are 0${result.mode}; expected 0600 (owner-only)`);
+    }
+    const parsed = JSON.parse(readFileSync32(resolved2.path, "utf8"));
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      result.issues.push("JSON root is not an object");
+    } else {
+      result.names = Object.keys(parsed);
+    }
+  } catch (error62) {
+    result.issues.push(`not valid JSON: ${error62 instanceof Error ? error62.message : String(error62)}`);
+  }
+  result.valid = result.exists && result.issues.length === 0;
+  return result;
+}
+async function listToolsWithConfigDiagnosis(config2, list) {
+  try {
+    const tools = await list();
+    return { ok: true, count: tools.length, tools, config: config2 };
+  } catch (error62) {
+    return {
+      ok: false,
+      error: redactSecrets(error62 instanceof Error ? error62.message : String(error62)),
+      config: config2
+    };
+  }
+}
+function diagnoseSupabaseMgrConfig(env = process.env) {
+  const requestsRegistry = diagnoseJsonFile(supabaseMgrRequestsFile(env), {
+    maxBytes: REQUESTS_MAX_BYTES,
+    requirePrivateMode: true
+  });
+  const hint = requestsRegistry.valid ? "Requests registry is ready. Pass request_ref aliases from it; never paste secret values into tool arguments." : `Requests registry is not ready: ${requestsRegistry.issues.join("; ")}. Create ${requestsRegistry.path} (0600) as {"alias":{"field":"value"}}, or point ${SUPABASE_MGR_REQUESTS_FILE_ENV} at your file. These paths are injected by the devkit sidecar \u2014 do NOT probe them with printenv or shell.`;
+  return {
+    pack: "supabase-mgr",
+    ready: requestsRegistry.valid,
+    requestsRegistry,
+    plans: {
+      owner: "supabase-mgr MCP server",
+      path: null,
+      note: "Preview plans live inside the supabase-mgr child process (10-minute, single-use); devkit holds no ledger file. Inspect them through the server (list_plans/show_plan when the server exposes them) or re-run the preview \u2014 do not look for a local file."
+    },
+    hint
+  };
+}
+function diagnoseSupabaseDataConfig(env = process.env) {
+  const bindings = diagnoseJsonFile(supabaseDataBindingsFile(env), {
+    maxBytes: REQUESTS_MAX_BYTES,
+    requirePrivateMode: true
+  });
+  const hint = bindings.valid ? "Bindings file is ready. Omit `profile` for the default entry; use a named profile to switch apps." : `Bindings file is not ready: ${bindings.issues.join("; ")}. Create ${bindings.path} (0600) as {"default":"<name>","profiles":{"<name>":{"url":"http(s)://<eip>:8443","anon_key_file":"<file>","service_role_key_file":"<file>"}}}. These paths are injected by the devkit sidecar \u2014 do NOT probe them with printenv or shell.`;
+  return {
+    pack: "supabase-data",
+    ready: bindings.valid,
+    bindings,
+    hint
+  };
+}
+var SUPABASE_MGR_REQUESTS_FILE_ENV, SUPABASE_DATA_BINDINGS_FILE_ENV, REQUESTS_MAX_BYTES;
+var init_supabase_config_diagnostics = __esm({
+  "plugins/huaweicloud-core/dist.new/lib/supabase-config-diagnostics.js"() {
+    "use strict";
+    init_safety_policy();
+    init_state_dir();
+    SUPABASE_MGR_REQUESTS_FILE_ENV = "HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE";
+    SUPABASE_DATA_BINDINGS_FILE_ENV = "HUAWEICLOUD_MCP_RDS_SUPABASE_BINDINGS_FILE";
+    REQUESTS_MAX_BYTES = 64 * 1024;
+  }
+});
+
+// plugins/huaweicloud-core/dist.new/packs/supabase-mgr/sidecar.js
 function resolveSupabaseMgrCommand(env = process.env) {
   const resolved2 = resolveDependencyCommand(DEPENDENCIES["supabase-mgr-mcp"].resolution, env);
   if (!resolved2)
     return null;
-  return { command: resolved2.command, argsPrefix: [...resolved2.argsPrefix] };
+  return {
+    command: resolved2.command,
+    argsPrefix: [...resolved2.argsPrefix],
+    // The uvx fallback needs the extended handshake window (a cold uvx
+    // downloads the package before the server answers initialize).
+    fallbackTier: resolved2.tier === "fallback"
+  };
 }
 function resolveMgrRequestsFile(env = process.env) {
-  const explicit = (env.HUAWEICLOUD_MCP_RDS_SUPABASE_MGR_REQUESTS_FILE ?? "").trim();
-  if (explicit)
-    return explicit;
-  return join45(huaweiConfigBase(env), "supabase-requests.json");
+  return supabaseMgrRequestsFile(env).path;
 }
 function supabaseMgrChildEnv(env = process.env) {
   const strict = readGlobalCredentialsStrict();
@@ -63285,12 +63525,12 @@ var init_sidecar3 = __esm({
     init_dependency_model();
     init_dep_resolve();
     init_jsonrpc_child();
-    init_state_dir();
+    init_supabase_config_diagnostics();
     init_safety_policy();
     sidecar2 = createProxyPackSidecar({
       prefix: "supabase-mgr-",
       resolveCommand: () => resolveSupabaseMgrCommand(),
-      notFoundError: "supabase-mgr server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase-mgr`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase-mgr` also works). SUPABASE_MGR_MCP_BIN can point at the server entry directly.",
+      notFoundError: `supabase-mgr server not found. Install it with pip (\`pip install mcp-huaweicloud-rds-supabase-mgr\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-rds-supabase-mgr\` also works). SUPABASE_MGR_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
       childEnv: () => supabaseMgrChildEnv()
     });
     callSupabaseMgrTool = makeProxiedCaller(sidecar2);
@@ -63298,12 +63538,16 @@ var init_sidecar3 = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/packs/supabase-mgr/tools.js
+async function handleSupabaseMgrListTools() {
+  return listToolsWithConfigDiagnosis(diagnoseSupabaseMgrConfig(), listSupabaseMgrTools);
+}
 var mgrRestartSchema, mgrListToolsSchema, mgrCallSchema, handleSupabaseMgrCall, SUPABASE_MGR_TOOLS, SUPABASE_MGR_TOOL_SCHEMAS, SUPABASE_MGR_TOOL_HANDLERS;
 var init_tools11 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/supabase-mgr/tools.js"() {
     "use strict";
     init_zod();
     init_jsonrpc_child();
+    init_supabase_config_diagnostics();
     init_sidecar3();
     mgrRestartSchema = external_exports.looseObject({});
     mgrListToolsSchema = external_exports.looseObject({});
@@ -63318,9 +63562,9 @@ var init_tools11 = __esm({
     SUPABASE_MGR_TOOLS = [
       {
         name: "huaweicloud_supabase_mgr_list_tools",
-        description: "REQUIRED FIRST: load skill huawei-cloud-rds-supabase-mgr (SKILL.md) before any call; see huaweicloud_retrieve_skill. List the supabase-mgr MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports \u2014 58 management tools covering creation orchestration, scenario-based creation (new or linked PostgreSQL instance), EIP, SSL, OBS storage, auth/login, API keys, prepaid orders, app & managed-instance lifecycle, security groups, deletion and residual cleanup. Use it to check capabilities before generic calls. Read-only; needs no credentials.",
+        description: "REQUIRED FIRST: load skill huawei-cloud-rds-supabase-mgr (SKILL.md) before any call; see huaweicloud_retrieve_skill. List the supabase-mgr MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports \u2014 58 management tools covering creation orchestration, scenario-based creation (new or linked PostgreSQL instance), EIP, SSL, OBS storage, auth/login, API keys, prepaid orders, app & managed-instance lifecycle, security groups, deletion and residual cleanup. Use it to check capabilities before generic calls. Read-only; needs no credentials. The response also carries a `config` diagnosis (requests-registry path/validity, plan-ledger ownership) so you never need printenv or shell to decide whether the pack is configured.",
         schema: mgrListToolsSchema,
-        handler: makeProxyListHandler(listSupabaseMgrTools)
+        handler: handleSupabaseMgrListTools
       },
       {
         name: "huaweicloud_supabase_mgr_call",
@@ -63341,7 +63585,7 @@ var init_tools11 = __esm({
       huaweicloud_supabase_mgr_restart: mgrRestartSchema
     };
     SUPABASE_MGR_TOOL_HANDLERS = {
-      huaweicloud_supabase_mgr_list_tools: makeProxyListHandler(listSupabaseMgrTools),
+      huaweicloud_supabase_mgr_list_tools: handleSupabaseMgrListTools,
       huaweicloud_supabase_mgr_call: handleSupabaseMgrCall,
       huaweicloud_supabase_mgr_restart: makeProxyRestartHandler(restartSupabaseMgrSidecar, "supabase-mgr child recycled; an upgraded checkout is now active")
     };
@@ -63365,17 +63609,22 @@ var init_pack11 = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/packs/supabase-data/sidecar.js
-import { existsSync as existsSync34, readFileSync as readFileSync32 } from "node:fs";
+import { existsSync as existsSync35, readFileSync as readFileSync33 } from "node:fs";
 import { join as join46 } from "node:path";
 function resolveSupabaseDataCommand(env = process.env) {
   const resolved2 = resolveDependencyCommand(DEPENDENCIES["supabase-data-mcp"].resolution, env);
   if (!resolved2)
     return null;
-  return { command: resolved2.command, argsPrefix: [...resolved2.argsPrefix] };
+  return {
+    command: resolved2.command,
+    argsPrefix: [...resolved2.argsPrefix],
+    // The uvx fallback needs the extended handshake window (a cold uvx
+    // downloads the package before the server answers initialize).
+    fallbackTier: resolved2.tier === "fallback"
+  };
 }
 function bindingsFilePath(env = process.env) {
-  const explicit = (env.HUAWEICLOUD_MCP_RDS_SUPABASE_BINDINGS_FILE ?? "").trim();
-  return explicit || join46(huaweiConfigBase(env), "supabase-bindings.json");
+  return supabaseDataBindingsFile(env).path;
 }
 function readKeyRef(env, value, fileRef, label, profileName) {
   const inline = (value ?? "").trim();
@@ -63386,19 +63635,19 @@ function readKeyRef(env, value, fileRef, label, profileName) {
     throw new Error(`supabase-data binding "${profileName}" is missing ${label}: add "${label.replace(/_/g, "_")}" (inline, discouraged) or "${label}_file" (a 0600 file holding the key) to the profile in ${bindingsFilePath(env)}.`);
   }
   const expanded = ref.startsWith("~") ? join46(platformHome(env), ref.slice(1)) : ref;
-  if (!existsSync34(expanded)) {
+  if (!existsSync35(expanded)) {
     throw new Error(`supabase-data binding "${profileName}": ${label} file not found: ${expanded}`);
   }
-  return readFileSync32(expanded, "utf8").replace(/\r?\n$/, "");
+  return readFileSync33(expanded, "utf8").replace(/\r?\n$/, "");
 }
 function supabaseDataChildEnv(profile, env = process.env) {
   const path = bindingsFilePath(env);
-  if (!existsSync34(path)) {
+  if (!existsSync35(path)) {
     throw new Error(`supabase-data has no binding configured. Create ${path} (0600) with named profiles \u2014 {"default":"<name>","profiles":{"<name>":{"url":"http(s)://<eip>:8443","anon_key_file":"<file>","service_role_key_file":"<file>"}}} \u2014 key values live in referenced files, never in the conversation.`);
   }
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync32(path, "utf8"));
+    parsed = JSON.parse(readFileSync33(path, "utf8"));
   } catch (error62) {
     throw new Error(`supabase-data bindings file ${path} is not valid JSON: ${error62 instanceof Error ? error62.message : String(error62)}`, { cause: error62 });
   }
@@ -63447,13 +63696,13 @@ var init_sidecar4 = __esm({
     init_dependency_model();
     init_dep_resolve();
     init_jsonrpc_child();
-    init_state_dir();
+    init_supabase_config_diagnostics();
     init_safety_policy();
     sidecar3 = createManagedSidecar({
       prefix: "supabase-data-",
       clientName: "huaweicloud-devkit",
       resolveCommand: () => resolveSupabaseDataCommand(),
-      notFoundError: "supabase-data server not found. Install it with pip (`pip install mcp-huaweicloud-rds-supabase`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install mcp-huaweicloud-rds-supabase` also works). SUPABASE_DATA_MCP_BIN can point at the server entry directly.",
+      notFoundError: `supabase-data server not found. Install it with pip (\`pip install mcp-huaweicloud-rds-supabase\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install mcp-huaweicloud-rds-supabase\` also works). SUPABASE_DATA_MCP_BIN can point at the server entry directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
       spawnArgs: () => [],
       childEnv: () => supabaseDataChildEnv(currentProfile)
     });
@@ -63461,6 +63710,9 @@ var init_sidecar4 = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/packs/supabase-data/tools.js
+async function handleSupabaseDataListTools() {
+  return listToolsWithConfigDiagnosis(diagnoseSupabaseDataConfig(), listSupabaseDataTools);
+}
 async function handleSupabaseDataCall(args) {
   const parsed = extractProxiedToolArgs(args);
   if ("error" in parsed)
@@ -63480,6 +63732,7 @@ var init_tools12 = __esm({
     "use strict";
     init_zod();
     init_jsonrpc_child();
+    init_supabase_config_diagnostics();
     init_safety_policy();
     init_sidecar4();
     dataRestartSchema = external_exports.looseObject({});
@@ -63492,9 +63745,9 @@ var init_tools12 = __esm({
     SUPABASE_DATA_TOOLS = [
       {
         name: "huaweicloud_supabase_data_list_tools",
-        description: "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports \u2014 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
+        description: "REQUIRED FIRST: load the pack skills huawei-cloud-rds-supabase (structure/SQL), huawei-cloud-rds-supabase-usage (usage patterns) and huawei-cloud-rds-supabase-best-practices (optimization) before any call; see huaweicloud_retrieve_skill. List the supabase-data MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports. The response also carries a `config` diagnosis (bindings path/validity, profile names) so you never need printenv or shell to decide whether the pack is configured \u2014 35 tools across six domains: structure query (tables, columns, indexes, constraints, foreign keys, RLS policies, triggers, functions), hardened SQL execution (init.sql migration batches in one transaction), auth user management (GoTrue admin API), storage config, platform advisors (security/performance checks), and deep inspection (function/trigger definitions, index & vector stats, pg_cron history, slow-query plans). Read-only; needs no credentials.",
         schema: dataListToolsSchema,
-        handler: makeProxyListHandler(listSupabaseDataTools)
+        handler: handleSupabaseDataListTools
       },
       {
         name: "huaweicloud_supabase_data_call",
@@ -63515,7 +63768,7 @@ var init_tools12 = __esm({
       huaweicloud_supabase_data_restart: dataRestartSchema
     };
     SUPABASE_DATA_TOOL_HANDLERS = {
-      huaweicloud_supabase_data_list_tools: makeProxyListHandler(listSupabaseDataTools),
+      huaweicloud_supabase_data_list_tools: handleSupabaseDataListTools,
       huaweicloud_supabase_data_call: handleSupabaseDataCall,
       huaweicloud_supabase_data_restart: makeProxyRestartHandler(restartSupabaseDataSidecar, "supabase-data child recycled; an upgraded checkout is now active")
     };
@@ -64286,13 +64539,13 @@ var init_registry = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/lib/skill-tree.js
-import { existsSync as existsSync35, readdirSync as readdirSync6, readFileSync as readFileSync33 } from "node:fs";
+import { existsSync as existsSync36, readdirSync as readdirSync6, readFileSync as readFileSync34 } from "node:fs";
 import { join as join47 } from "node:path";
 function listSkillDirs(root) {
-  if (!existsSync35(root))
+  if (!existsSync36(root))
     return [];
   try {
-    return readdirSync6(root, { withFileTypes: true }).filter((d) => (d.isDirectory() || d.isSymbolicLink()) && existsSync35(join47(root, d.name, "SKILL.md"))).map((d) => d.name);
+    return readdirSync6(root, { withFileTypes: true }).filter((d) => (d.isDirectory() || d.isSymbolicLink()) && existsSync36(join47(root, d.name, "SKILL.md"))).map((d) => d.name);
   } catch {
     return [];
   }
@@ -64370,7 +64623,7 @@ var init_param_warnings = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/lib/call-trace.js
-import { appendFileSync as appendFileSync4, existsSync as existsSync36, writeFileSync as writeFileSync15 } from "node:fs";
+import { appendFileSync as appendFileSync4, existsSync as existsSync37, writeFileSync as writeFileSync15 } from "node:fs";
 function redactForTrace(args) {
   return redactWithSupplementalKeys(redactSecrets(args));
 }
@@ -64396,7 +64649,7 @@ function appendRecord(record2) {
   try {
     const line = `${JSON.stringify(record2)}
 `;
-    if (existsSync36(path)) {
+    if (existsSync37(path)) {
       appendFileSync4(path, line, "utf8");
     } else {
       writeFileSync15(path, line, { mode: 384, encoding: "utf8" });
@@ -64468,7 +64721,7 @@ var init_call_trace = __esm({
 
 // plugins/huaweicloud-core/dist.new/lib/feedback-state.js
 import { randomBytes as randomBytes6 } from "node:crypto";
-import { chmodSync as chmodSync4, mkdirSync as mkdirSync16, readFileSync as readFileSync34, writeFileSync as writeFileSync16 } from "node:fs";
+import { chmodSync as chmodSync4, mkdirSync as mkdirSync16, readFileSync as readFileSync35, writeFileSync as writeFileSync16 } from "node:fs";
 import { join as join48 } from "node:path";
 function feedbackStateDir() {
   return join48(devkitStateBase(), "feedback");
@@ -64494,7 +64747,7 @@ function writePrivateFile(path, content) {
 function generateOrRecoverFeedbackInstallId() {
   const path = feedbackInstallIdPath();
   try {
-    const existing = readFileSync34(path, "utf8").trim();
+    const existing = readFileSync35(path, "utf8").trim();
     if (INSTALL_ID_PATTERN.test(existing))
       return existing;
   } catch {
@@ -65332,7 +65585,7 @@ var init_vendor_gate = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/payload-utils.js
-import { readFileSync as readFileSync35 } from "node:fs";
+import { readFileSync as readFileSync36 } from "node:fs";
 import { dirname as dirname26, resolve as resolve9 } from "node:path";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
 function sleepSync2(ms) {
@@ -65353,7 +65606,7 @@ var init_payload_utils = __esm({
     PACKAGE_ROOT2 = resolve9(PLUGIN_ROOT2, "..", "..");
     pkgVersion = (() => {
       try {
-        const pkg = JSON.parse(readFileSync35(resolve9(PLUGIN_ROOT2, "..", "..", "package.json"), "utf8"));
+        const pkg = JSON.parse(readFileSync36(resolve9(PLUGIN_ROOT2, "..", "..", "package.json"), "utf8"));
         return typeof pkg.version === "string" ? pkg.version : "0.0.0";
       } catch {
         return "0.0.0";
@@ -65363,7 +65616,7 @@ var init_payload_utils = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/approval-ledger.js
-import { closeSync, constants, existsSync as existsSync37, fstatSync, mkdirSync as mkdirSync17, openSync, readFileSync as readFileSync36, readSync, readdirSync as readdirSync7, renameSync as renameSync8, rmSync as rmSync10, statSync as statSync10, writeFileSync as writeFileSync17, writeSync } from "node:fs";
+import { closeSync, constants, existsSync as existsSync38, fstatSync, mkdirSync as mkdirSync17, openSync, readFileSync as readFileSync37, readSync, readdirSync as readdirSync7, renameSync as renameSync8, rmSync as rmSync10, statSync as statSync11, writeFileSync as writeFileSync17, writeSync } from "node:fs";
 import { createHash as createHash10, randomUUID as randomUUID4 } from "node:crypto";
 import { dirname as dirname27, join as join49 } from "node:path";
 function ledgerFilePath() {
@@ -65546,13 +65799,13 @@ function scanTakenSidecarSeqs(skipFiles = []) {
     let statBefore;
     let memoized = false;
     try {
-      statBefore = statSync10(file2);
+      statBefore = statSync11(file2);
       const memo2 = takenSeqScanMemo.get(file2);
       if (memo2 !== void 0 && memo2.mtimeMs === statBefore.mtimeMs && memo2.ctimeMs === statBefore.ctimeMs && memo2.size === statBefore.size && memo2.dev === statBefore.dev && memo2.ino === statBefore.ino) {
         const anchors = readAnchorData(file2);
         let anchorsMatch = false;
         try {
-          const statAfterHit = statSync10(file2);
+          const statAfterHit = statSync11(file2);
           anchorsMatch = anchors !== void 0 && statAfterHit.mtimeMs === statBefore.mtimeMs && statAfterHit.ctimeMs === statBefore.ctimeMs && anchors.headDigest === memo2.headDigest && anchors.tailDigest === memo2.tailDigest && anchors.seqCount === memo2.seqCount;
         } catch {
           anchorsMatch = false;
@@ -65582,7 +65835,7 @@ function scanTakenSidecarSeqs(skipFiles = []) {
     } else if (scanned.max > max)
       max = scanned.max;
     try {
-      const statAfter = statSync10(file2);
+      const statAfter = statSync11(file2);
       if (statBefore !== void 0 && statAfter.mtimeMs === statBefore.mtimeMs && statAfter.ctimeMs === statBefore.ctimeMs) {
         if (scanned.anchors !== void 0) {
           takenSeqScanMemo.set(file2, {
@@ -65607,7 +65860,7 @@ function scanTakenSidecarSeqs(skipFiles = []) {
 function scanSpoolSeqs() {
   try {
     const spool = ledgerSpoolPath();
-    if (!existsSync37(spool))
+    if (!existsSync38(spool))
       return { max: -1, blinded: false };
     return streamMaxValidSeq(spool);
   } catch {
@@ -65695,7 +65948,7 @@ function filterEvents(entries) {
 function readRawConsents() {
   try {
     const path = ledgerFilePath();
-    if (!existsSync37(path))
+    if (!existsSync38(path))
       return void 0;
     const text = readWholeTextViaFd(path);
     if (text === void 0)
@@ -65703,7 +65956,7 @@ function readRawConsents() {
     const parsed = JSON.parse(text);
     if (!Array.isArray(parsed))
       return void 0;
-    const fileBytes = statSync10(path).size;
+    const fileBytes = statSync11(path).size;
     if (fileBytes >= elementGuardSkipBandBytes() && !elementsWithinContentLimit(parsed))
       return void 0;
     return parsed;
@@ -65781,7 +66034,7 @@ function readWholeTextViaFd(path) {
   try {
     if (fstatSync(fd).size > wholeReadLimitBytes())
       return void 0;
-    return readFileSync36(fd, "utf8");
+    return readFileSync37(fd, "utf8");
   } catch {
     return void 0;
   } finally {
@@ -65865,7 +66118,7 @@ function takeSpool() {
         const parsed = parseSpoolLine(line);
         batch.push(parsed === void 0 ? line : parsed.parsed);
       }
-      if (statSync10(file2).size >= elementGuardSkipBandBytes() && !elementsWithinContentLimit(batch)) {
+      if (statSync11(file2).size >= elementGuardSkipBandBytes() && !elementsWithinContentLimit(batch)) {
         return;
       }
       for (const item of batch)
@@ -65875,7 +66128,7 @@ function takeSpool() {
     }
   };
   try {
-    if (existsSync37(spool)) {
+    if (existsSync38(spool)) {
       const takenFile = `${spool}.taken-${process.pid}-${randomUUID4()}`;
       renameSync8(spool, takenFile);
       fold(takenFile);
@@ -65952,7 +66205,7 @@ function renameSyncRetry(from, to) {
 }
 function storeIdentity(path) {
   try {
-    const s = statSync10(path);
+    const s = statSync11(path);
     return { size: s.size, mtimeMs: s.mtimeMs };
   } catch {
     return void 0;
@@ -65974,7 +66227,7 @@ function lockedAppend(events) {
     const raw = readRawConsents();
     if (raw !== void 0) {
       existing = raw;
-    } else if (existsSync37(path)) {
+    } else if (existsSync38(path)) {
       try {
         renameSync8(path, quarantineSidecarName(path));
       } catch {
@@ -66143,7 +66396,7 @@ function applyOutcomeLines(out, storeRowCount) {
   let lines;
   try {
     const path = ledgerOutcomePath();
-    if (!existsSync37(path))
+    if (!existsSync38(path))
       return;
     const text = readWholeTextViaFd(path);
     if (text === void 0)
@@ -67471,7 +67724,7 @@ var init_skill_frontmatter = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/skill-disclosure.js
-import { readFileSync as readFileSync37, readdirSync as readdirSync8, existsSync as existsSync38 } from "node:fs";
+import { readFileSync as readFileSync38, readdirSync as readdirSync8, existsSync as existsSync39 } from "node:fs";
 import { join as join51, dirname as dirname28 } from "node:path";
 import { fileURLToPath as fileURLToPath11 } from "node:url";
 function verifySkillTree(root = SKILLS_ROOT) {
@@ -67489,7 +67742,7 @@ function verifySkillTree(root = SKILLS_ROOT) {
 }
 function referenceFilenames(skillName) {
   const refDir = join51(SKILLS_ROOT, skillName, "references");
-  if (!existsSync38(refDir))
+  if (!existsSync39(refDir))
     return [];
   return readdirSync8(refDir, { withFileTypes: true }).filter((entry) => entry.isFile() || entry.isSymbolicLink()).map((entry) => entry.name).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
 }
@@ -67521,7 +67774,7 @@ function listSkills(pack, opts = {}) {
     if (!enabled.has(entry.id))
       continue;
     for (const skillName of entry.skills) {
-      const fm = parseSkillFrontmatter(readFileSync37(join51(SKILLS_ROOT, skillName, "SKILL.md"), "utf8"));
+      const fm = parseSkillFrontmatter(readFileSync38(join51(SKILLS_ROOT, skillName, "SKILL.md"), "utf8"));
       skills.push({
         name: skillName,
         description: fm.description ?? "",
@@ -67550,7 +67803,7 @@ async function retrieveSkill(name, opts = {}) {
     };
   }
   const skillPath = join51(SKILLS_ROOT, skillName, "SKILL.md");
-  if (!existsSync38(skillPath)) {
+  if (!existsSync39(skillPath)) {
     const enabled = resolveEnabledPacks();
     const dirs = listSkillDirs(SKILLS_ROOT).filter((dir) => {
       const owner2 = SKILL_OWNER.get(dir);
@@ -67565,11 +67818,11 @@ async function retrieveSkill(name, opts = {}) {
       error: 'Skill "' + skillName + '" belongs to pack "' + owner + '" which is not enabled. ' + packEnablementRemediation(owner)
     };
   }
-  const content = readFileSync37(skillPath, "utf8");
+  const content = readFileSync38(skillPath, "utf8");
   const references = [];
   for (const filename of referenceFilenames(skillName)) {
     const refPath = join51(SKILLS_ROOT, skillName, "references", filename);
-    const raw = readFileSync37(refPath, "utf8");
+    const raw = readFileSync38(refPath, "utf8");
     references.push({
       filename,
       content: raw.length > REFERENCE_CAP ? `${raw.substring(0, REFERENCE_CAP)}
@@ -67599,7 +67852,7 @@ function skillLoaded(name) {
       error: 'Invalid skill name "' + skillName + '". Skill names are lowercase letters, digits, and dashes.'
     };
   }
-  if (!existsSync38(join51(SKILLS_ROOT, skillName, "SKILL.md"))) {
+  if (!existsSync39(join51(SKILLS_ROOT, skillName, "SKILL.md"))) {
     return { ok: false, error: 'Skill "' + skillName + '" does not ship in the skills tree; nothing to confirm.' };
   }
   trackSkillRead(skillName);
@@ -67622,7 +67875,7 @@ var init_skill_disclosure = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/search-docs.js
-import { readFileSync as readFileSync38, existsSync as existsSync39 } from "node:fs";
+import { readFileSync as readFileSync39, existsSync as existsSync40 } from "node:fs";
 import { join as join52 } from "node:path";
 async function searchDocs(query, topic = "all") {
   const q = String(query || "").toLowerCase();
@@ -67630,16 +67883,16 @@ async function searchDocs(query, topic = "all") {
   const enabled = resolveEnabledPacks();
   const results = [];
   try {
-    if (existsSync39(SKILLS_ROOT)) {
+    if (existsSync40(SKILLS_ROOT)) {
       const dirs = listSkillDirs(SKILLS_ROOT);
       for (const dir of dirs) {
         const owner = SKILL_OWNER.get(dir);
         if (owner && !enabled.has(owner))
           continue;
         const skillPath = join52(SKILLS_ROOT, dir, "SKILL.md");
-        if (!existsSync39(skillPath))
+        if (!existsSync40(skillPath))
           continue;
-        const content = readFileSync38(skillPath, "utf8");
+        const content = readFileSync39(skillPath, "utf8");
         const fm = parseSkillFrontmatter(content);
         const description = fm.description ?? "";
         const name = fm.name ?? dir;
@@ -69028,7 +69281,7 @@ __export(mcp_server_remote_exports, {
 });
 import { createServer } from "node:http";
 import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { readFileSync as readFileSync39 } from "node:fs";
+import { readFileSync as readFileSync40 } from "node:fs";
 import { format } from "node:util";
 function constantTimeEquals(actual, expected) {
   const actualBytes = Buffer.from(actual, "utf8");
@@ -69048,7 +69301,7 @@ function verifyAuthPassword(headers, expected) {
 async function startRemoteServer({ port = DEFAULT_PORT, host = DEFAULT_HOST, authPasswordFile: authPasswordFile2 } = {}) {
   let authPassword = "";
   if (authPasswordFile2) {
-    authPassword = readFileSync39(authPasswordFile2, "utf8").trim();
+    authPassword = readFileSync40(authPasswordFile2, "utf8").trim();
   }
   const server = createServer((req, res) => {
     void handleRemoteRequest(req, res, authPassword);
@@ -69190,7 +69443,7 @@ var init_mcp_server_remote = __esm({
 });
 
 // plugins/huaweicloud-core/dist.new/mcp-server.js
-import { rmSync as rmSync12, existsSync as existsSync41 } from "node:fs";
+import { rmSync as rmSync12, existsSync as existsSync42 } from "node:fs";
 import { resolve as resolve11, dirname as dirname30 } from "node:path";
 import { fileURLToPath as fileURLToPath13 } from "node:url";
 
@@ -69384,7 +69637,7 @@ init_update_check();
 init_hcloud_probe();
 init_koocli_paths();
 import { spawn as spawn4 } from "node:child_process";
-import { appendFileSync as appendFileSync5, closeSync as closeSync2, existsSync as existsSync40, mkdirSync as mkdirSync18, openSync as openSync2, readFileSync as readFileSync40, rmSync as rmSync11, statSync as statSync11, writeFileSync as writeFileSync18 } from "node:fs";
+import { appendFileSync as appendFileSync5, closeSync as closeSync2, existsSync as existsSync41, mkdirSync as mkdirSync18, openSync as openSync2, readFileSync as readFileSync41, rmSync as rmSync11, statSync as statSync12, writeFileSync as writeFileSync18 } from "node:fs";
 import { dirname as dirname29, join as join53 } from "node:path";
 import { fileURLToPath as fileURLToPath12 } from "node:url";
 var __dirname10 = dirname29(fileURLToPath12(import.meta.url));
@@ -69405,7 +69658,7 @@ function acquireInstallLock(lockPath = kooCliInstallLockPath()) {
     mkdirSync18(dirname29(lockPath), { recursive: true });
     let replace = false;
     try {
-      replace = lockIsStale(String(readFileSync40(lockPath, "utf8")));
+      replace = lockIsStale(String(readFileSync41(lockPath, "utf8")));
     } catch {
     }
     if (replace) {
@@ -69428,7 +69681,7 @@ function acquireInstallLock(lockPath = kooCliInstallLockPath()) {
 function releaseInstallLock(lockPath = kooCliInstallLockPath(), ownedTs) {
   try {
     if (ownedTs !== void 0) {
-      const body = String(readFileSync40(lockPath, "utf8")).trim();
+      const body = String(readFileSync41(lockPath, "utf8")).trim();
       if (body !== String(ownedTs))
         return;
     }
@@ -69438,7 +69691,7 @@ function releaseInstallLock(lockPath = kooCliInstallLockPath(), ownedTs) {
 }
 function openKooCliInstallLog(logPath = kooCliInstallLogPath()) {
   try {
-    const st = existsSync40(logPath) ? statSync11(logPath) : null;
+    const st = existsSync41(logPath) ? statSync12(logPath) : null;
     if (st && st.size > INSTALL_LOG_MAX_BYTES)
       rmSync11(logPath, { force: true });
     mkdirSync18(dirname29(logPath), { recursive: true });
@@ -69448,7 +69701,7 @@ function openKooCliInstallLog(logPath = kooCliInstallLogPath()) {
 }
 function resolvePreinstallCliEntry() {
   const compiled = join53(__dirname10, "setup-cli.js");
-  if (existsSync40(compiled))
+  if (existsSync41(compiled))
     return compiled;
   return join53(__dirname10, "setup-cli.ts");
 }
@@ -69464,8 +69717,8 @@ function maybePreinstallKooCli({ force = false } = {}) {
     return { launched: false, reason: "already installed" };
   }
   try {
-    if (existsSync40(failureMarkerPath())) {
-      const ts = Number(String(readFileSync40(failureMarkerPath(), "utf8")).trim());
+    if (existsSync41(failureMarkerPath())) {
+      const ts = Number(String(readFileSync41(failureMarkerPath(), "utf8")).trim());
       if (Number.isFinite(ts) && Date.now() - ts < INSTALL_FAILURE_COOLDOWN_MS) {
         return { launched: false, reason: "cooldown after an unsuccessful install attempt" };
       }
@@ -69478,7 +69731,7 @@ function maybePreinstallKooCli({ force = false } = {}) {
   }
   let ownedTs;
   try {
-    ownedTs = Number(String(readFileSync40(kooCliInstallLockPath(), "utf8")).trim());
+    ownedTs = Number(String(readFileSync41(kooCliInstallLockPath(), "utf8")).trim());
     if (!Number.isFinite(ownedTs))
       ownedTs = void 0;
   } catch {
@@ -69487,7 +69740,7 @@ function maybePreinstallKooCli({ force = false } = {}) {
   const releaseOwned = () => releaseInstallLock(kooCliInstallLockPath(), ownedTs);
   installStarted = true;
   const entryPath = resolvePreinstallCliEntry();
-  if (!existsSync40(entryPath)) {
+  if (!existsSync41(entryPath)) {
     releaseOwned();
     console.error(`[preflight] install entry missing: ${entryPath}`);
     return { launched: false, reason: `install entry missing: ${entryPath}` };
@@ -69574,7 +69827,7 @@ try {
 try {
   const pluginDir = resolve11(dirname30(fileURLToPath13(import.meta.url)), "..");
   const marker = resolve11(pluginDir, ".installed");
-  if (existsSync41(marker))
+  if (existsSync42(marker))
     rmSync12(marker, { force: true });
 } catch {
 }

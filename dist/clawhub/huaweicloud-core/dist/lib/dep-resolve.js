@@ -62,3 +62,19 @@ export function resolveDependencyCommand(resolution, env = process.env) {
     }
     return null;
 }
+// Whether ANY member of the pip-tool family (uv / pipx / pip3) resolves on
+// this host: the ~/.local/bin candidate first (where the recommended uv
+// installer lands), then PATH. The one probe behind the "no Python
+// toolchain" message branches — doctor's not-found upgrade and pip-tool's
+// full-missing WARN — so the two messages cannot disagree about "no
+// toolchain". Zod-free like the rest of the module; both graphs import it.
+export function anyPipToolchain(env = process.env) {
+    const exeSuffix = process.platform === 'win32' ? '.exe' : '';
+    for (const name of ['uv', 'pipx', 'pip3']) {
+        if (existsSync(join(platformHome(env), '.local', 'bin', `${name}${exeSuffix}`)))
+            return true;
+        if (lookupOnPath(name, env))
+            return true;
+    }
+    return false;
+}

@@ -1,6 +1,6 @@
 import { isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { DEPENDENCIES } from "../../lib/dependency-model.js";
+import { DEPENDENCIES, uvBootstrapHint } from "../../lib/dependency-model.js";
 import { resolveDependencyCommand } from "../../lib/dep-resolve.js";
 import { createManagedSidecar, extractProxiedToolArgs } from "../../lib/jsonrpc-child.js";
 import { ensurePackState, packStateDir } from "../../lib/pack-state.js";
@@ -23,7 +23,11 @@ export function resolveGatewayCommand(env = process.env) {
     const resolved = resolveDependencyCommand(DEPENDENCIES['open-mcp-gateway'].resolution, env);
     if (!resolved)
         return null;
-    return { command: resolved.command, argsPrefix: [...resolved.argsPrefix] };
+    return {
+        command: resolved.command,
+        argsPrefix: [...resolved.argsPrefix],
+        fallbackTier: resolved.tier === 'fallback',
+    };
 }
 const SUPPORTED_MODE_TOKENS = new Set(['openapi', 'data']);
 // Single definition of the provisioned policy file name: the spawn arg,
@@ -86,7 +90,7 @@ const sidecar = createManagedSidecar({
     prefix: 'openmcp-gw-',
     clientName: 'huaweicloud-devkit',
     resolveCommand: () => resolveGatewayCommand(),
-    notFoundError: 'huaweicloud-open-mcp gateway not found. Install it with pip (`pip install huaweicloud-open-mcp`) or keep `uvx` on PATH to run it without a persistent install (`uv tool install huaweicloud-open-mcp` also works). OPENMCP_BIN can point at the gateway binary directly.',
+    notFoundError: `huaweicloud-open-mcp gateway not found. Install it with pip (\`pip install huaweicloud-open-mcp\`) or keep \`uvx\` on PATH to run it without a persistent install (\`uv tool install huaweicloud-open-mcp\` also works). OPENMCP_BIN can point at the gateway binary directly. No Python toolchain on this machine? ${uvBootstrapHint()}`,
     spawnArgs: () => {
         const plan = resolveGatewaySpawnArgs();
         if (plan.provision) {

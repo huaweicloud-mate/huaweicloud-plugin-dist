@@ -3,6 +3,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { recordInstallReceipt, removeReceipt, } from "../receipts.js";
 import { lookupOnPath, platformHome } from "../../lib/dep-resolve.js";
+import { uvBootstrapHint } from "../../lib/dependency-model.js";
 // The shared pip-tool installer family: the package-manager tier chain
 // (uv → pipx → pip3 --user), the tier receipts that make uninstall
 // tier-aware, and the receipt-gated uninstall — parameterized by the PyPI
@@ -118,7 +119,7 @@ export function createPipToolInstaller(dependencyId, packageName) {
                 }
                 return { ok: false, tier: 'pip3' };
             }
-            console.log(`${WARN} No uv, pipx, or pip3 found. Install one first (recommended: uv — https://docs.astral.sh/uv/).`);
+            console.log(`${WARN} No uv, pipx, or pip3 found. ${uvBootstrapHint()}`);
             return { ok: false, tier: null };
         },
         uninstall(receipt, dir, ctx) {

@@ -1,6 +1,7 @@
 // AI生成
 import { z } from 'zod';
-import { makeProxyListHandler, makeProxyRestartHandler, makeProxyCallHandler } from "../../lib/jsonrpc-child.js";
+import { makeProxyRestartHandler, makeProxyCallHandler } from "../../lib/jsonrpc-child.js";
+import { diagnoseSupabaseMgrConfig, listToolsWithConfigDiagnosis } from "../../lib/supabase-config-diagnostics.js";
 import { callSupabaseMgrTool, listSupabaseMgrTools, openSupabaseMgrSidecar, restartSupabaseMgrSidecar, } from "./sidecar.js";
 // Three tools over the supabase-mgr MCP child: the generic call face (every
 // management tool, discovery and execution alike), the live surface listing,
@@ -24,12 +25,20 @@ const handleSupabaseMgrCall = makeProxyCallHandler({
     open: openSupabaseMgrSidecar,
     call: (name, toolArgs) => callSupabaseMgrTool(name, toolArgs),
 });
+// The list face doubles as the read-only configuration diagnosis (#1256 D2):
+// the requests registry path/validity and the plan-ledger ownership come back
+// on EVERY list call, so an agent never has to printenv the sidecar-injected
+// variables to decide whether the pack is configured. The diagnosis survives
+// a failed list (missing credentials is exactly when it matters most).
+async function handleSupabaseMgrListTools() {
+    return listToolsWithConfigDiagnosis(diagnoseSupabaseMgrConfig(), listSupabaseMgrTools);
+}
 export const SUPABASE_MGR_TOOLS = [
     {
         name: 'huaweicloud_supabase_mgr_list_tools',
-        description: "REQUIRED FIRST: load skill huawei-cloud-rds-supabase-mgr (SKILL.md) before any call; see huaweicloud_retrieve_skill. List the supabase-mgr MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports — 58 management tools covering creation orchestration, scenario-based creation (new or linked PostgreSQL instance), EIP, SSL, OBS storage, auth/login, API keys, prepaid orders, app & managed-instance lifecycle, security groups, deletion and residual cleanup. Use it to check capabilities before generic calls. Read-only; needs no credentials.",
+        description: "REQUIRED FIRST: load skill huawei-cloud-rds-supabase-mgr (SKILL.md) before any call; see huaweicloud_retrieve_skill. List the supabase-mgr MCP child's live tool surface (names, descriptions, input schemas) as its tools/list reports — 58 management tools covering creation orchestration, scenario-based creation (new or linked PostgreSQL instance), EIP, SSL, OBS storage, auth/login, API keys, prepaid orders, app & managed-instance lifecycle, security groups, deletion and residual cleanup. Use it to check capabilities before generic calls. Read-only; needs no credentials. The response also carries a `config` diagnosis (requests-registry path/validity, plan-ledger ownership) so you never need printenv or shell to decide whether the pack is configured.",
         schema: mgrListToolsSchema,
-        handler: makeProxyListHandler(listSupabaseMgrTools),
+        handler: handleSupabaseMgrListTools,
     },
     {
         name: 'huaweicloud_supabase_mgr_call',
@@ -50,7 +59,7 @@ export const SUPABASE_MGR_TOOL_SCHEMAS = {
     huaweicloud_supabase_mgr_restart: mgrRestartSchema,
 };
 export const SUPABASE_MGR_TOOL_HANDLERS = {
-    huaweicloud_supabase_mgr_list_tools: makeProxyListHandler(listSupabaseMgrTools),
+    huaweicloud_supabase_mgr_list_tools: handleSupabaseMgrListTools,
     huaweicloud_supabase_mgr_call: handleSupabaseMgrCall,
     huaweicloud_supabase_mgr_restart: makeProxyRestartHandler(restartSupabaseMgrSidecar, 'supabase-mgr child recycled; an upgraded checkout is now active'),
 };

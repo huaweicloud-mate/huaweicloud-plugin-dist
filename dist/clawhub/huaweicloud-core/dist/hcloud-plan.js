@@ -16,6 +16,7 @@ import { classifyHcloudArgs, redactSecrets, stripExecutable } from "./safety-pol
 import { isHcloudToken } from "./safety/tokens.js";
 import { createApprovalToken } from "./lib/approval-tokens.js";
 import { foldSecretTokens, SECRET_KEY_TOKEN_RE, secretSegments } from "./lib/supplemental-redaction.js";
+import { hcloudParamGuardWarnings } from "./lib/hcloud-param-guards.js";
 import { obsWriteHint } from "./hcloud-obs-redact.js";
 import { applyPreflightFindings, preflightSecurityGroupCheck } from "./hcloud-sg-preflight.js";
 import { triageUnknownService } from "./hcloud-triage.js";
@@ -257,6 +258,7 @@ export function planHcloudCommand(args, options = {}) {
     const redactedArgs = normalizedArgs.map((arg) => redactSecrets(arg));
     const command = ['hcloud', ...normalizedArgs.map((raw, i) => redactedCommandArg(raw, redactedArgs[i] ?? ''))].join(' ');
     const warnings = planningWarnings(normalizedArgs);
+    warnings.push(...hcloudParamGuardWarnings(normalizedArgs));
     if (stripped !== null)
         warnings.unshift(leadingBinWarning(stripped));
     const obsHint = obsWriteHint(normalizedArgs);

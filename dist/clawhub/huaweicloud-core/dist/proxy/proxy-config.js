@@ -6,5 +6,6 @@
 // behavior (the safety-policy.ts precedent).
 // The config-file IO: the on-disk proxy.json store.
 export { proxyConfigPath, readProxyConfig, writeProxyConfig, clearProxyConfig, } from "./proxy-config-io.js";
-// The no_proxy matching policy and the env-var resolution tiers.
-export { shouldBypassProxy, getProxySettings, getProxyUrlForTarget } from "./proxy-bypass.js";
+// The no_proxy matching policy, the child-env normalizer, and the env-var
+// resolution tiers.
+export { shouldBypassProxy, getProxySettings, getProxyUrlForTarget, normalizeNoProxy, } from "./proxy-bypass.js";

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lookupOnPath, platformHome } from "./dep-resolve.js";
+import { normalizeNoProxy } from "../proxy/proxy-config.js";
 import { redactSecrets } from "../safety-policy.js";
 // Shared hand-rolled newline-delimited JSON-RPC 2.0 client for managed-child
 // MCP sidecars (open-mcp gateway, gaussdb). Only dist/mcp-server.js may
@@ -18,6 +19,15 @@ import { redactSecrets } from "../safety-policy.js";
 // framing, the pending-entry correlation, the stdin-pipe lifetime contract,
 // and the SIGTERM→SIGKILL stop escalation.
 export const HANDSHAKE_TIMEOUT_MS = 20_000;
+// A fallback-tier resolution runs `uvx <package>`, and a cold uvx must
+// resolve PyPI metadata, download the wheel, and build the environment
+// before the server can answer the initialize request — routinely tens of
+// seconds. The default handshake window would reject that first call even
+// though the download is succeeding; the fallback window covers it. The
+// timeout semantics are unchanged: only the pending entry rejects, the
+// child stays alive, and the completed download lands in uv's cache — the
+// next call handshakes against the warm cache.
+export const HANDSHAKE_TIMEOUT_FALLBACK_MS = 120_000;
 export const SIDECAR_CALL_TIMEOUT_MS = 60_000;
 const STDERR_TAIL_LIMIT = 4096;
 const SIGKILL_ESCALATION_MS = 3_000;
@@ -147,12 +157,12 @@ export class JsonRpcChild {
             });
         });
     }
-    async handshake(clientName, clientVersion) {
+    async handshake(clientName, clientVersion, timeoutMs = HANDSHAKE_TIMEOUT_MS) {
         await this.request('initialize', {
             protocolVersion: '2025-03-26',
             capabilities: {},
             clientInfo: { name: clientName, version: clientVersion },
-        }, HANDSHAKE_TIMEOUT_MS);
+        }, timeoutMs);
         this.notify('notifications/initialized');
     }
     async call(name, args, timeoutMs = SIDECAR_CALL_TIMEOUT_MS) {
@@ -197,6 +207,20 @@ export function createScratchCwdBookkeeping(prefix) {
         onChildClose: (child, dir) => child.on('close', () => removeScratchCwd(dir)),
     };
 }
+// The environment every managed MCP child receives: the inherited env plus
+// the pack's extra vars, with NO_PROXY/no_proxy normalized once for all
+// children (the Python servers parse the variable themselves; a bracketed
+// IPv6 entry breaks them, and per-pack cleaning would leave the packs that
+// inherit wholesale uncovered). An absent variable stays absent.
+export function managedChildEnv(extra = {}, base = process.env) {
+    const env = { ...base, ...extra };
+    for (const key of ['NO_PROXY', 'no_proxy']) {
+        const raw = env[key];
+        if (typeof raw === 'string' && raw.trim())
+            env[key] = normalizeNoProxy(raw);
+    }
+    return env;
+}
 export function createManagedSidecar(options) {
     const scratch = createScratchCwdBookkeeping(options.prefix);
     const stats = { spawns: 0, lastPid: null };
@@ -219,7 +243,14 @@ export function createManagedSidecar(options) {
             stdio: ['pipe', 'pipe', 'pipe'],
             windowsHide: true,
             cwd: scratchCwd,
-            ...(options.childEnv ? { env: { ...process.env, ...options.childEnv() } } : {}),
+            // Every managed child gets the environment through the one
+            // normalizing seam: the Python MCP servers parse NO_PROXY
+            // themselves and reject bracket IPv6 entries (`[::1]` arrives as
+            // host:port and mangles to `Invalid port ':1]'`). Cleaning here —
+            // not per pack — keeps packs that inherit wholesale (open-mcp,
+            // gaussdb) and packs that inject extra env (supabase) on the same
+            // policy.
+            env: managedChildEnv(options.childEnv ? options.childEnv() : {}),
         });
         scratch.onChildClose(child, scratchCwd);
         stats.spawns += 1;
@@ -235,13 +266,16 @@ export function createManagedSidecar(options) {
             }
         };
         try {
-            await sidecar.handshake(options.clientName, '1.0.0');
+            await sidecar.handshake(options.clientName, '1.0.0', server.fallbackTier ? HANDSHAKE_TIMEOUT_FALLBACK_MS : HANDSHAKE_TIMEOUT_MS);
         }
         catch (error) {
             // A failed handshake must not leak the child: the parent holds its
             // stdin pipe open, so an un-killed orphan stays alive — and pins the
             // event loop — for the process lifetime, once per retry.
             sidecar.kill();
+            if (server.fallbackTier && error instanceof Error && /timed out/.test(error.message)) {
+                throw new Error(`${error.message}. The uvx fallback may still have been downloading the package on this first use; retry the call (the cache is warm now), or run \`npx huaweicloud-devkit dep install\` for a persistent install that removes the wait.`, { cause: error });
+            }
             throw error;
         }
         return sidecar;

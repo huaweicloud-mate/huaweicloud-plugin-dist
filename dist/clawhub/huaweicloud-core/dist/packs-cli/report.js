@@ -6,7 +6,8 @@
 // doctor face in packs-cli/doctor.ts.
 import { codexPluginProbe } from "../codex-probe.js";
 import { PACK_IDS } from "../lib/pack-types.js";
-import { parseDevkitPacks, requiredDependencies } from "../lib/dependency-model.js";
+import { DEPENDENCIES, parseDevkitPacks, requiredDependencies } from "../lib/dependency-model.js";
+import { resolveDependencyCommand } from "../lib/dep-resolve.js";
 import { provisionDependencies } from "../dep/provision.js";
 import { custodyReport } from "../lib/secret-vault/custody.js";
 import { packStatusReaders } from "./slots.js";
@@ -114,7 +115,24 @@ export function renderSecretsPackNote(report, limitLabels) {
 }
 // Provision the enabled packs' host binaries right after payload placement.
 // No output at all when nothing is required (empty union, e.g. a
-// DEVKIT_PACKS=core-only install with no codex CLI).
+// DEVKIT_PACKS=core-only install with no codex CLI). The closing note names
+// the managed-child ids that still resolve only through the uvx fallback
+// (or nothing): with the proxy packs default-on, a machine without a
+// persistent install still works — the fallback downloads on first use —
+// but the first call per package pays the download, so the line says so and
+// gives the one-line heal.
+function renderFallbackTierNote(deps) {
+    const fallbackIds = [...deps].filter((id) => {
+        const spec = DEPENDENCIES[id];
+        if (!spec || spec.kind !== 'managed-child')
+            return false;
+        const resolved = resolveDependencyCommand(spec.resolution);
+        return resolved === null || resolved.tier === 'fallback';
+    });
+    if (fallbackIds.length === 0)
+        return;
+    console.log(`  \x1b[36m[INFO]\x1b[0m Not persistently installed: ${fallbackIds.join(', ')}. Their packs still work — the uvx fallback downloads each package on first use (the first call may take about a minute; a retry lands on the warm cache). One-line install to remove the wait: npx huaweicloud-devkit dep install ${fallbackIds.join(' ')}`);
+}
 export async function provisionPackBinaries() {
     const report = packUnionReport();
     for (const target of report.targets) {
@@ -130,4 +148,5 @@ export async function provisionPackBinaries() {
     await provisionDependencies(deps, {
         tty: process.stdin.isTTY === true && process.stdout.isTTY === true,
     });
+    renderFallbackTierNote(deps);
 }
