@@ -55223,13 +55223,14 @@ function transientExhaustionResult(error62) {
     remediation
   };
 }
-var ERROR_CONSTRUCTOR, ERROR_PROTOTYPE, VERSION_GATE_CODE, DECORATION_REFUSED_FIELD, refusedCarriers, provenLandings, CONNECT_RETRY_DELAYS_MS, SEAM_ENV, TRANSIENT_STATUSES, NON_DI_INVISIBLE_CF, NON_RETRYABLE_CLIENT_CODES, UPGRADE_STEPS, VERSION_GATE_FALLBACK_MESSAGE, MANUFACTURED_FAMILY, SEP_STAR;
+var ERROR_CONSTRUCTOR, ERROR_PROTOTYPE, VERSION_GATE_CODE, SERVICE_SUSPENDED_CODE, DECORATION_REFUSED_FIELD, refusedCarriers, provenLandings, CONNECT_RETRY_DELAYS_MS, SEAM_ENV, TRANSIENT_STATUSES, NON_DI_INVISIBLE_CF, NON_RETRYABLE_CLIENT_CODES, UPGRADE_STEPS, VERSION_GATE_FALLBACK_MESSAGE, MANUFACTURED_FAMILY, SEP_STAR;
 var init_hdkit_gate = __esm({
   "plugins/huaweicloud-core/dist.new/lib/hdkit/hdkit-gate.js"() {
     "use strict";
     ERROR_CONSTRUCTOR = readErrorConstructor();
     ERROR_PROTOTYPE = ERROR_CONSTRUCTOR === void 0 ? void 0 : ERROR_CONSTRUCTOR.prototype;
     VERSION_GATE_CODE = "HDKIT_VERSION_TOO_OLD";
+    SERVICE_SUSPENDED_CODE = "HDKIT_SERVICE_SUSPENDED";
     DECORATION_REFUSED_FIELD = "hdkitDecorationRefused";
     refusedCarriers = /* @__PURE__ */ new WeakMap();
     provenLandings = /* @__PURE__ */ new WeakMap();
@@ -55247,7 +55248,9 @@ var init_hdkit_gate = __esm({
       "HDKIT_CRED_INVALID",
       "HDKIT_NOT_REALNAME",
       "HDKIT_NOT_AGREEMENT",
-      "HDKIT_NOT_REALNAME_AND_AGREEMENT"
+      "HDKIT_NOT_REALNAME_AND_AGREEMENT",
+      // 后端全量维护：维护窗口内重试不推进，且状态若被网关改写成 502/504 也不得退避重试。
+      SERVICE_SUSPENDED_CODE
     ]);
     UPGRADE_STEPS = [
       "\u5728\u7EC8\u7AEF\u6267\u884C\uFF1Anpx --yes huaweicloud-devkit@latest update --target <agent>",
@@ -55273,6 +55276,23 @@ function versionGateFailure(error62, port, authMode, attempts) {
       ...fold.clientVersion ? { clientVersion: fold.clientVersion } : {},
       ...fold.minVersion ? { minVersion: fold.minVersion } : {},
       gateRemediation: fold.remediation,
+      authMode: authMode || "UNKNOWN",
+      attempts
+    }
+  };
+}
+function isServiceSuspendedError(error62) {
+  return canonCode(safeReadField(error62, "code")) === SERVICE_SUSPENDED_CODE;
+}
+function serviceSuspendedFailure(error62, port, authMode, attempts) {
+  const message = cleanMessage(safeMessageText(error62));
+  return {
+    ok: false,
+    failure: {
+      ok: false,
+      port,
+      ...message ? { error: message } : {},
+      error_code: SERVICE_SUSPENDED_CODE,
       authMode: authMode || "UNKNOWN",
       attempts
     }
@@ -55413,6 +55433,8 @@ async function gateExposeAuth(workspaceId2, username2, port, { poolType, keyUpgr
       } catch (error62) {
         if (isVersionGateError(error62))
           return versionGateFailure(error62, port, authMode, attempts);
+        if (isServiceSuspendedError(error62))
+          return serviceSuspendedFailure(error62, port, authMode, attempts);
       }
     }
     if (!isUsableAuthMode(effectiveAuthMode)) {
@@ -55427,7 +55449,10 @@ async function gateExposeAuth(workspaceId2, username2, port, { poolType, keyUpgr
       } catch (error62) {
         if (isVersionGateError(error62))
           return versionGateFailure(error62, port, authMode, attempts);
-        if (canonCode(safeReadField(error62, "code")) === "HDKIT_DEVBRIDGE_KEY_QUOTA_EXCEEDED") {
+        const relayCode = canonCode(safeReadField(error62, "code"));
+        if (relayCode === SERVICE_SUSPENDED_CODE)
+          return serviceSuspendedFailure(error62, port, authMode, attempts);
+        if (relayCode === "HDKIT_DEVBRIDGE_KEY_QUOTA_EXCEEDED") {
           let keysHint = [];
           try {
             keysHint = await keyUpgrade.listKeysForQuotaHint();
@@ -56637,13 +56662,18 @@ async function hdkitRequest(method, path, body, timeoutMs = 3e5) {
     const boundedTrace = boundedServerText(rec.traceId);
     const trace = boundedTrace ? ` [trace: ${boundedTrace}]` : "";
     const rawBoundedMessage = boundedServerText(rec.message);
-    const message = cleanMessage(rawBoundedMessage) || "hdkitservice error";
+    const cleanedServerMessage = cleanMessage(rawBoundedMessage);
+    const message = cleanedServerMessage || "hdkitservice error";
     const prefixCode = typeof code === "string" && code !== "" && canonCode(code) === code && !MANUFACTURED_FAMILY.test(code) ? code : void 0;
     let err = new Error(prefixCode ? `${prefixCode}: ${message}${trace}` : `${message}${trace}`);
     err.code = code;
     if (respStatus !== void 0)
       err.status = respStatus;
     err.traceId = boundedTrace;
+    if (canonCode(code) === SERVICE_SUSPENDED_CODE) {
+      if (cleanedServerMessage)
+        err.message = `${cleanedServerMessage}${trace}`;
+    }
     if (canonCode(code) === "HDKIT_CRED_INVALID") {
       err.remediation = {
         hint: "\u5DF2\u4FDD\u5B58\u7684\u51ED\u8BC1(S1)\u53EF\u80FD\u5DF2\u5931\u6548\u3002\u8BF7\u6267\u884C\u4EE5\u4E0B\u64CD\u4F5C\u4E4B\u4E00\uFF1A",

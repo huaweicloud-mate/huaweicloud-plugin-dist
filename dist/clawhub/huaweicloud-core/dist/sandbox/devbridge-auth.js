@@ -1,7 +1,7 @@
 import { stripTerminalEscapes } from "./sandbox-output.js";
 import { runOneShot } from "./devbridge-exec.js";
 import { evaluateDevbridgeVersion } from "./devbridge-validation.js";
-import { canonCode, cleanMessage, gateFoldPayload, isVersionGateError, safeMessageText, safeReadField, } from "../lib/hdkit/hdkit-gate.js";
+import { SERVICE_SUSPENDED_CODE, canonCode, cleanMessage, gateFoldPayload, isVersionGateError, safeMessageText, safeReadField, } from "../lib/hdkit/hdkit-gate.js";
 // 409 门禁在 relay 出口的统一折叠（v2 扩展，台账记录）：三个 catch 位共用——
 // 自动创建、自愈重建、配额清单读取。authMode/attempts 保留（探测到的真实状态，
 // 与配额失败信封同款，台账记录该取舍）。
@@ -17,6 +17,25 @@ function versionGateFailure(error, port, authMode, attempts) {
             ...(fold.clientVersion ? { clientVersion: fold.clientVersion } : {}),
             ...(fold.minVersion ? { minVersion: fold.minVersion } : {}),
             gateRemediation: fold.remediation,
+            authMode: authMode || 'UNKNOWN',
+            attempts,
+        },
+    };
+}
+function isServiceSuspendedError(error) {
+    return canonCode(safeReadField(error, 'code')) === SERVICE_SUSPENDED_CODE;
+}
+// 后端全量维护在 relay 出口的结构化折叠：上游维护文案即最终展示内容，
+// 不再落进通用的 NO_KEY_HINT 降级（会把维护提示替换成凭证误诊）。
+function serviceSuspendedFailure(error, port, authMode, attempts) {
+    const message = cleanMessage(safeMessageText(error));
+    return {
+        ok: false,
+        failure: {
+            ok: false,
+            port,
+            ...(message ? { error: message } : {}),
+            error_code: SERVICE_SUSPENDED_CODE,
             authMode: authMode || 'UNKNOWN',
             attempts,
         },
@@ -219,9 +238,12 @@ export async function gateExposeAuth(workspaceId, username, port, { poolType, ke
             }
             catch (error) {
                 // 409 门禁即时折叠：自愈 catch 原样吞掉会多跑一轮泛化 relay 调用才折
-                // 叠（round 3）；其余自愈失败仍走泛化降级
+                // 叠（round 3）；全量维护同理直接折叠，不再落入泛化自动创建；
+                // 其余自愈失败仍走泛化降级
                 if (isVersionGateError(error))
                     return versionGateFailure(error, port, authMode, attempts);
+                if (isServiceSuspendedError(error))
+                    return serviceSuspendedFailure(error, port, authMode, attempts);
             }
         }
         // keyring/文件均无 key → host 调 relay API 自动创建 → 注入沙箱 → 重跑 probe
@@ -243,7 +265,10 @@ export async function gateExposeAuth(workspaceId, username, port, { poolType, ke
                 // 全读判配额——canonCode 读过卫队（round 14），抛出型 getter 按缺失
                 if (isVersionGateError(error))
                     return versionGateFailure(error, port, authMode, attempts);
-                if (canonCode(safeReadField(error, 'code')) === 'HDKIT_DEVBRIDGE_KEY_QUOTA_EXCEEDED') {
+                const relayCode = canonCode(safeReadField(error, 'code'));
+                if (relayCode === SERVICE_SUSPENDED_CODE)
+                    return serviceSuspendedFailure(error, port, authMode, attempts);
+                if (relayCode === 'HDKIT_DEVBRIDGE_KEY_QUOTA_EXCEEDED') {
                     // 配额清单读取本身遭遇 409：门禁优先（清 key 引导拿不出 currentKeys）；
                     // 其余读取失败仍降级为空清单
                     let keysHint = [];
