@@ -7,7 +7,6 @@ import { HUAWEICLOUD_OPEN_MCP_TOOL_SCHEMAS } from "./packs/huaweicloud-open-mcp/
 import { HUAWEICLOUD_CLI_TOOL_SCHEMAS } from "./packs/huaweicloud-cli/tools.js";
 import { AUTH_TOOL_SCHEMAS } from "./packs/auth/tools.js";
 import { OBS_TOOL_SCHEMAS } from "./packs/obs/tools.js";
-import { VOUCHER_TOOL_SCHEMAS } from "./packs/voucher/tools.js";
 import { DISCOVERY_TOOL_SCHEMAS } from "./packs/discovery/tools.js";
 import { SANDBOX_TOOL_SCHEMAS } from "./packs/sandbox/tools.js";
 import { SECRETS_TOOL_SCHEMAS } from "./packs/secrets/tools.js";
@@ -90,10 +89,6 @@ const TOOL_SCHEMAS = {
     // spread keeps them in TOOL_SCHEMAS so the satisfies check below still
     // covers every ToolName key.
     ...OBS_TOOL_SCHEMAS,
-    // The voucher pack owns its tool schemas (src/packs/voucher/tools.ts);
-    // the spread keeps them in TOOL_SCHEMAS so the satisfies check below still
-    // covers every ToolName key.
-    ...VOUCHER_TOOL_SCHEMAS,
     // The auth pack owns its tool schemas (src/packs/auth/tools.ts); the
     // spread keeps them in TOOL_SCHEMAS so the satisfies check below still
     // covers every ToolName key.
@@ -132,7 +127,7 @@ const TOOL_SCHEMAS = {
     huaweicloud_pack_info: z.looseObject({
         pack: z
             .string()
-            .describe('Pack id from huaweicloud_list_packs, such as core, huaweicloud-cli, sandbox, auth, obs, voucher, update, discovery, huaweicloud-open-mcp.'),
+            .describe('Pack id from huaweicloud_list_packs, such as core, huaweicloud-cli, sandbox, auth, obs, update, discovery, huaweicloud-open-mcp.'),
     }),
     // The pack filter is deliberately z.string (handler-side PACKS lookup),
     // not z.enum(PACK_IDS): the unknown-id error must name every valid id at
@@ -142,7 +137,7 @@ const TOOL_SCHEMAS = {
         pack: z
             .string()
             .optional()
-            .describe('Optional pack id filter from huaweicloud_list_packs. Skill-owning packs (huaweicloud-cli, sandbox, obs, voucher, huaweicloud-open-mcp) list their skills; a valid zero-skill pack (auth, update, discovery, secrets) returns an empty list; the core pack is refused with an explanation (its six meta-skills are excluded by design). Omit to list every enabled pack\u2019s skills.'),
+            .describe('Optional pack id filter from huaweicloud_list_packs. Skill-owning packs (huaweicloud-cli, sandbox, obs, huaweicloud-open-mcp) list their skills; a valid zero-skill pack (auth, update, discovery, secrets) returns an empty list; the core pack is refused with an explanation (its six meta-skills are excluded by design). Omit to list every enabled pack\u2019s skills.'),
     }),
     huaweicloud_packs_configure: z.looseObject({
         enable: z

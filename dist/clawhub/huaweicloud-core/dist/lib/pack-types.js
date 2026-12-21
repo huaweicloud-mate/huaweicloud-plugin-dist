@@ -13,7 +13,6 @@ export const PACK_IDS = [
     'sandbox',
     'auth',
     'obs',
-    'voucher',
     'update',
     'discovery',
     'huaweicloud-open-mcp',

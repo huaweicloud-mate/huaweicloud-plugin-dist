@@ -160,7 +160,6 @@ export const PACK_DEPENDENCIES = {
     sandbox: ['devbridge'],
     auth: ['hcloud'],
     obs: ['hcloud'],
-    voucher: [],
     update: [],
     discovery: [],
     'huaweicloud-open-mcp': ['open-mcp-gateway'],
@@ -216,6 +215,8 @@ export function closeEnablement(requested, requires) {
 export function closePackEnablement(requested) {
     return closeEnablement(new Set(['core', ...requested]), (id) => PACK_REQUIRES[id] ?? []);
 }
+/** Retired pack ids kept accepted in legacy DEVKIT_PACKS values; ignored at parse time. */
+export const RETIRED_PACK_IDS = ['voucher'];
 // Packs that an unset/blank DEVKIT_PACKS leaves OFF. The default surface is
 // every pack minus these — an operator opts in by naming the pack explicitly
 // (env, `packs enable`, or the session-scoped packs_configure), and an
@@ -255,7 +256,8 @@ export function parseDevkitPacks(raw) {
         .map((item) => item.trim())
         .filter((item) => item.length > 0);
     const valid = new Set(PACK_IDS);
-    const unknown = items.filter((item) => !valid.has(item));
+    const retired = new Set(RETIRED_PACK_IDS);
+    const unknown = items.filter((item) => !valid.has(item) && !retired.has(item));
     const requested = items.filter((item) => valid.has(item));
     return { raw: trimmed, requested, unknown, enabled: closePackEnablement(requested).enabled };
 }

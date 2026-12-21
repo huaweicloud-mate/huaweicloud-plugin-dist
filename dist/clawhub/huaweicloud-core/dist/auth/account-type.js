@@ -103,7 +103,7 @@ export function judgeAccountType(identity, domains) {
 // own STS injection only covers a token-bearing runtime — a permanent runtime
 // AK/SK would be ignored. Explicit credential flags win over the profile (and
 // make the injection helper a no-op), so the two read-only calls see the same
-// account the voucher/sandbox tools see.
+// account the sandbox tools see.
 function runtimeCredentialArgs() {
     if (!hasRuntimeCredentials())
         return [];

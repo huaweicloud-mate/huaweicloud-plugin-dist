@@ -12,7 +12,6 @@
 // to exactly these names.
 import { AUTH_TOOLS } from "./packs/auth/tools.js";
 import { OBS_TOOLS } from "./packs/obs/tools.js";
-import { VOUCHER_TOOLS } from "./packs/voucher/tools.js";
 import { DISCOVERY_TOOLS } from "./packs/discovery/tools.js";
 import { SANDBOX_TOOLS } from "./packs/sandbox/tools.js";
 import { UPDATE_TOOLS } from "./packs/update/tools.js";
@@ -30,7 +29,6 @@ const packToolDescriptions = new Map();
 for (const tools of [
     AUTH_TOOLS,
     OBS_TOOLS,
-    VOUCHER_TOOLS,
     DISCOVERY_TOOLS,
     SANDBOX_TOOLS,
     UPDATE_TOOLS,
@@ -213,22 +211,6 @@ export const TOOL_DEFINITIONS_LITERALS = [
     {
         name: 'huaweicloud_sandbox_shutdown',
         description: packDescription('huaweicloud_sandbox_shutdown'),
-    },
-    {
-        name: 'huaweicloud_voucher_status',
-        description: packDescription('huaweicloud_voucher_status'),
-    },
-    {
-        name: 'huaweicloud_voucher_claim',
-        description: packDescription('huaweicloud_voucher_claim'),
-    },
-    {
-        name: 'huaweicloud_competition_voucher_claim',
-        description: packDescription('huaweicloud_competition_voucher_claim'),
-    },
-    {
-        name: 'huaweicloud_competition_practice_voucher_claim',
-        description: packDescription('huaweicloud_competition_practice_voucher_claim'),
     },
     {
         name: 'huaweicloud_check_update',

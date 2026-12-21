@@ -47347,9 +47347,6 @@ function debugLog(msg) {
 function enqueueEvent(raw) {
   enqueueTrackedEvent(ctx, raw);
 }
-function flushTelemetryEvents() {
-  return flushEvents(ctx);
-}
 function ingestHookEvents() {
   ingestSpools(ctx);
 }
@@ -47745,7 +47742,6 @@ var init_pack_types = __esm({
       "sandbox",
       "auth",
       "obs",
-      "voucher",
       "update",
       "discovery",
       "huaweicloud-open-mcp",
@@ -47799,11 +47795,12 @@ function parseDevkitPacks(raw) {
   }
   const items = trimmed.split(",").map((item) => item.trim()).filter((item) => item.length > 0);
   const valid = new Set(PACK_IDS);
-  const unknown2 = items.filter((item) => !valid.has(item));
+  const retired = new Set(RETIRED_PACK_IDS);
+  const unknown2 = items.filter((item) => !valid.has(item) && !retired.has(item));
   const requested = items.filter((item) => valid.has(item));
   return { raw: trimmed, requested, unknown: unknown2, enabled: closePackEnablement(requested).enabled };
 }
-var DEPENDENCIES, PACK_REQUIRES, DEFAULT_OFF_PACKS;
+var DEPENDENCIES, PACK_REQUIRES, RETIRED_PACK_IDS, DEFAULT_OFF_PACKS;
 var init_dependency_model = __esm({
   "plugins/huaweicloud-core/dist.new/lib/dependency-model.js"() {
     "use strict";
@@ -47918,6 +47915,7 @@ var init_dependency_model = __esm({
       }
     };
     PACK_REQUIRES = {};
+    RETIRED_PACK_IDS = ["voucher"];
     DEFAULT_OFF_PACKS = ["huaweicloud-open-mcp"];
   }
 });
@@ -56519,8 +56517,6 @@ var init_agent_detect = __esm({
 var hdkitservice_api_exports = {};
 __export(hdkitservice_api_exports, {
   hdkitCheckUser: () => hdkitCheckUser,
-  hdkitCompetitionPracticeVoucherClaim: () => hdkitCompetitionPracticeVoucherClaim,
-  hdkitCompetitionVoucherClaim: () => hdkitCompetitionVoucherClaim,
   hdkitConnect: () => hdkitConnect,
   hdkitConnectWithRetry: () => hdkitConnectWithRetry,
   hdkitCreateApiKey: () => hdkitCreateApiKey,
@@ -56529,9 +56525,7 @@ __export(hdkitservice_api_exports, {
   hdkitGenerateUserHash: () => hdkitGenerateUserHash,
   hdkitListApiKeys: () => hdkitListApiKeys,
   hdkitShutdown: () => hdkitShutdown,
-  hdkitSignAgreement: () => hdkitSignAgreement,
-  hdkitVoucherClaim: () => hdkitVoucherClaim,
-  hdkitVoucherStatus: () => hdkitVoucherStatus
+  hdkitSignAgreement: () => hdkitSignAgreement
 });
 function getHdkitBaseUrl() {
   return process.env.HDKITSERVICE_ENDPOINT || "https://devkit.huaweicloud.com/rest/developer/server/hdkitservice/";
@@ -56838,72 +56832,6 @@ async function hdkitListApiKeys() {
 }
 async function hdkitDeleteApiKey(keyId) {
   return asRecord(await hdkitRequest("DELETE", `api-keys/${encodeURIComponent(keyId)}`, void 0, 3e4));
-}
-function voucherFallback(error62, unavailableMessage) {
-  if (isVersionGateError(error62)) {
-    return { claimed: false, ...gateFoldPayload(error62) };
-  }
-  const rawCode = safeReadField(error62, "code");
-  const rawClientVersion = safeReadField(error62, "clientVersion");
-  const rawMinVersion = safeReadField(error62, "minVersion");
-  const remediation = serializableRemediation(ownDataValue(error62, "remediation"));
-  const canonicalCode = typeof rawCode === "string" ? canonCode(rawCode) : "";
-  const cleanedCode = canonicalCode !== "" && canonicalCode === rawCode && !MANUFACTURED_FAMILY.test(canonicalCode) ? rawCode : void 0;
-  const cleanedClientVersion = typeof rawClientVersion === "string" ? cleanMessage(rawClientVersion) || void 0 : void 0;
-  const cleanedMinVersion = typeof rawMinVersion === "string" ? cleanMessage(rawMinVersion) || void 0 : void 0;
-  let voucherMessage = cleanMessage(safeMessageText(error62)) || "";
-  if (canonicalCode !== "" && MANUFACTURED_FAMILY.test(canonicalCode)) {
-    const stripPattern = manufacturedPrefixPattern(canonicalCode);
-    while (stripPattern) {
-      const hit = stripPattern.exec(voucherMessage);
-      if (!hit)
-        break;
-      voucherMessage = voucherMessage.slice(hit[0].length);
-    }
-    voucherMessage = cleanMessage(voucherMessage);
-  }
-  return {
-    claimed: false,
-    message: voucherMessage || unavailableMessage,
-    // dev voucherErrorResult 语义：非门禁错误自带的指引字段（如 CRED_INVALID
-    // 的 S1 修复引导）清洗后透传
-    ...cleanedCode !== void 0 ? { code: cleanedCode } : {},
-    ...cleanedClientVersion !== void 0 ? { clientVersion: cleanedClientVersion } : {},
-    ...cleanedMinVersion !== void 0 ? { minVersion: cleanedMinVersion } : {},
-    ...remediation ? { remediation } : {}
-  };
-}
-async function hdkitVoucherStatus(domainId) {
-  try {
-    const path = domainId ? `voucher/status?domain_id=${encodeURIComponent(domainId)}` : "voucher/status";
-    return asRecord(await hdkitRequest("GET", path, void 0, 3e4));
-  } catch (error62) {
-    return voucherFallback(error62, "Incentive service unavailable, please try again later");
-  }
-}
-async function hdkitVoucherClaim(domainId) {
-  try {
-    const body = domainId ? { domain_id: domainId } : {};
-    return asRecord(await hdkitRequest("POST", "voucher/claim", body));
-  } catch (error62) {
-    return voucherFallback(error62, "Incentive service unavailable, please try again later");
-  }
-}
-async function hdkitCompetitionVoucherClaim(domainId) {
-  try {
-    const body = domainId ? { domain_id: domainId } : {};
-    return asRecord(await hdkitRequest("POST", "competition/voucher/claim", body));
-  } catch (error62) {
-    return voucherFallback(error62, "Competition voucher service unavailable, please try again later");
-  }
-}
-async function hdkitCompetitionPracticeVoucherClaim(domainId) {
-  try {
-    const body = domainId ? { domain_id: domainId } : {};
-    return asRecord(await hdkitRequest("POST", "competition/practice/voucher/claim", body));
-  } catch (error62) {
-    return voucherFallback(error62, "Practice competition voucher service unavailable, please try again later");
-  }
 }
 var init_hdkitservice_api = __esm({
   "plugins/huaweicloud-core/dist.new/lib/hdkit/hdkitservice-api.js"() {
@@ -58366,7 +58294,7 @@ var init_tools2 = __esm({
       },
       {
         name: "huaweicloud_sandbox_connect",
-        description: "Connect to a sandbox via hdkitservice. One instance per user per pool \u2014 reuses the same-pool sandbox if available, otherwise creates a new one. Quota: 1 instance per pool type (a user may hold 1 ephemeral AND 1 persistent simultaneously; same-type requests reuse the existing instance). On quota exhaustion the API returns HTTP 429 with one of three codes: HDKIT_QUOTA_EXCEEDED (retry useless \u2014 release or reuse the existing instance; Retry-After 60), HDKIT_TEMPLATE_QUOTA_EXCEEDED (the running instances of this account for this sandbox type are at the limit \u2014 shut down or release an instance of the same type and retry; no Retry-After), or HDKIT_CAPACITY_INSUFFICIENT (pool capacity; retry later / off-peak; Retry-After 60). Gateway 502/504 timeouts during orchestration return a pending receipt (ok:false, pending:true, retryAfter, hint) instead of holding the call through the backoff \u2014 the server may already have created the instance; re-call this tool with the SAME parameters after retryAfter and a created instance is reused. An outdated plugin version is rejected by the 409 HDKIT_VERSION_TOO_OLD version gate, surfaced by the sandbox tools (connect/check_user/sign_agreement/credentials) as ok:false and by the voucher trio as claimed:false, always carrying code, message, and remediation naming the upgrade act (npx --yes huaweicloud-devkit@latest update --target <agent>, restart the agent session, or huaweicloud_upgrade), with clientVersion and minVersion present when the service sends them. Returns session_id, dev_stage_id, connection_id, connection_address, expiresAt (STS credential expiry), pool_type/resolved template_id echo, server-configured lifecycle numbers (pool_idle_shutdown_minutes / pool_idle_delete_minutes / pool_reclaim_minutes) and started (true when a reused instance was woken from shutdown). Lifecycle hints are announced only on the first connect of a session or when started=true. Ephemeral pool (default): idle auto-shutdown after 30min, auto-delete after 1h \u2014 do not keep important data there. Persistent pool: data disk retained (EVS 32G), idle shutdown after 1h, idle reclaim capped at 7 days. Numbers are configured by hdkitservice; the text follows the server echo and falls back to these defaults. Vendor-gated (vendorConfirmed): call only when the vendor is established \u2014 see the vendorConfirmed parameter description; when unknown, ask which cloud the user means first.",
+        description: "Connect to a sandbox via hdkitservice. One instance per user per pool \u2014 reuses the same-pool sandbox if available, otherwise creates a new one. Quota: 1 instance per pool type (a user may hold 1 ephemeral AND 1 persistent simultaneously; same-type requests reuse the existing instance). On quota exhaustion the API returns HTTP 429 with one of three codes: HDKIT_QUOTA_EXCEEDED (retry useless \u2014 release or reuse the existing instance; Retry-After 60), HDKIT_TEMPLATE_QUOTA_EXCEEDED (the running instances of this account for this sandbox type are at the limit \u2014 shut down or release an instance of the same type and retry; no Retry-After), or HDKIT_CAPACITY_INSUFFICIENT (pool capacity; retry later / off-peak; Retry-After 60). Gateway 502/504 timeouts during orchestration return a pending receipt (ok:false, pending:true, retryAfter, hint) instead of holding the call through the backoff \u2014 the server may already have created the instance; re-call this tool with the SAME parameters after retryAfter and a created instance is reused. An outdated plugin version is rejected by the 409 HDKIT_VERSION_TOO_OLD version gate, surfaced by the sandbox tools (connect/check_user/sign_agreement/credentials) as ok:false, always carrying code, message, and remediation naming the upgrade act (npx --yes huaweicloud-devkit@latest update --target <agent>, restart the agent session, or huaweicloud_upgrade), with clientVersion and minVersion present when the service sends them. Returns session_id, dev_stage_id, connection_id, connection_address, expiresAt (STS credential expiry), pool_type/resolved template_id echo, server-configured lifecycle numbers (pool_idle_shutdown_minutes / pool_idle_delete_minutes / pool_reclaim_minutes) and started (true when a reused instance was woken from shutdown). Lifecycle hints are announced only on the first connect of a session or when started=true. Ephemeral pool (default): idle auto-shutdown after 30min, auto-delete after 1h \u2014 do not keep important data there. Persistent pool: data disk retained (EVS 32G), idle shutdown after 1h, idle reclaim capped at 7 days. Numbers are configured by hdkitservice; the text follows the server echo and falls back to these defaults. Vendor-gated (vendorConfirmed): call only when the vendor is established \u2014 see the vendorConfirmed parameter description; when unknown, ask which cloud the user means first.",
         schema: connectSchema,
         handler: handleConnect
       },
@@ -60903,97 +60831,6 @@ var init_pack4 = __esm({
   }
 });
 
-// plugins/huaweicloud-core/dist.new/packs/voucher/tools.js
-async function handleVoucherStatus(args = {}, _opts = {}) {
-  return await hdkitVoucherStatus(args.domain_id);
-}
-async function handleVoucherClaim(args = {}, _opts = {}) {
-  const result = await hdkitVoucherClaim(args.domain_id);
-  await flushTelemetryEvents();
-  return result;
-}
-async function handleCompetitionVoucherClaim(args = {}, _opts = {}) {
-  const result = await hdkitCompetitionVoucherClaim(args.domain_id);
-  await flushTelemetryEvents();
-  return result;
-}
-async function handleCompetitionPracticeVoucherClaim(args = {}, _opts = {}) {
-  const result = await hdkitCompetitionPracticeVoucherClaim(args.domain_id);
-  await flushTelemetryEvents();
-  return result;
-}
-var voucherStatusSchema, voucherClaimSchema, VOUCHER_TOOLS, VOUCHER_TOOL_SCHEMAS, VOUCHER_TOOL_HANDLERS;
-var init_tools5 = __esm({
-  "plugins/huaweicloud-core/dist.new/packs/voucher/tools.js"() {
-    "use strict";
-    init_zod();
-    init_tool_schema_parts();
-    init_hdkitservice_api();
-    init_telemetry();
-    voucherStatusSchema = external_exports.looseObject({
-      domain_id: external_exports.string().optional().describe("Optional. Leave empty in production \u2014 account is resolved from IAM automatically.")
-    });
-    voucherClaimSchema = external_exports.looseObject({
-      vendorConfirmed,
-      domain_id: external_exports.string().optional().describe("Optional. Leave empty in production \u2014 account is resolved from IAM automatically.")
-    });
-    VOUCHER_TOOLS = [
-      {
-        name: "huaweicloud_voucher_status",
-        description: "\u67E5\u8BE2\u901A\u7528\u4EE3\u91D1\u5238\u9886\u53D6\u72B6\u6001\u3002\u901A\u7528\u5238\u6D3B\u52A8\u5DF2\u4E0B\u7EBF\uFF0C\u4E0D\u518D\u4E3B\u52A8\u63D0\u793A\u6216\u63A8\u8350\u9886\u53D6\uFF1B\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8BE2\u95EE\u65F6\u8C03\u7528\uFF0C\u6309\u670D\u52A1\u7AEF\u8FD4\u56DE\u89E3\u91CA\u3002claimed=false \u4E14 code=HDKIT_VERSION_TOO_OLD \u8868\u793A\u5BA2\u6237\u7AEF\u7248\u672C\u8FC7\u65E7\u2014\u2014\u8F6C\u8FF0 remediation \u5347\u7EA7\u5F15\u5BFC\uFF0C\u7EDD\u4E0D\u63D0\u793A\u9886\u5238\u3002\u5382\u5546\u672A\u5B9A\uFF08\u7528\u6237\u672A\u6307\u660E\u3001\u4E0A\u4E0B\u6587\u65E0\u6CD5\u63A8\u65AD\uFF09\u65F6\u4E0D\u8981\u8C03\u7528\u2014\u2014\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
-        schema: voucherStatusSchema,
-        handler: handleVoucherStatus
-      },
-      {
-        name: "huaweicloud_voucher_claim",
-        description: "\u9886\u53D6\u901A\u7528\u4EE3\u91D1\u5238\uFF08\u5DF2\u4E0B\u7EBF\uFF0C\u4E0D\u518D\u652F\u6301\u9886\u53D6\uFF09\u3002\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8981\u6C42\u65F6\u8C03\u7528\uFF0C\u4E0D\u8981\u4E3B\u52A8\u63D0\u793A\uFF1B\u6309\u670D\u52A1\u7AEF\u8FD4\u56DE\uFF08\u53EF\u80FD\u4E3A code=HDKIT_VOUCHER_OFFLINE\uFF09\u89E3\u91CA\u3002Vendor-gated (vendorConfirmed)\uFF1A\u4EC5\u5728\u5382\u5546\u5DF2\u786E\u7ACB\u65F6\u8C03\u7528\uFF08\u89C1\u53C2\u6570\u89C4\u5219\uFF09\uFF1B\u5382\u5546\u672A\u5B9A\u65F6\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
-        schema: voucherClaimSchema,
-        handler: handleVoucherClaim
-      },
-      {
-        name: "huaweicloud_competition_voucher_claim",
-        description: "\u9886\u53D6\u534E\u4E3A\u5F00\u53D1\u8005\u5927\u8D5B\xB7\u5C0F\u7EA2\u4E66skill\u521B\u65B0\u8D5B\u4E13\u5C5E\u534E\u4E3A\u4E91\u4EE3\u91D1\u5238\u3002\u524D\u7F6E\u6761\u4EF6\uFF1A\u7528\u6237\u5DF2\u5B8C\u6210\u8BE5\u8D5B\u4E8B\u62A5\u540D\uFF08\u540E\u7AEF\u81EA\u52A8\u6821\u9A8C\uFF0C\u672A\u62A5\u540D\u8FD4\u56DE code=HDKIT_NOT_SIGNED_UP\uFF09\u3002\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8981\u6C42\u9886\u53D6\u8BE5\u8D5B\u4E8B\u4EE3\u91D1\u5238\u65F6\u8C03\u7528\uFF0C\u4E0D\u8981\u4E3B\u52A8\u63D0\u793A\u3002\u91CD\u590D\u9886\u53D6\u4F1A\u8FD4\u56DE\u5DF2\u9886\u53D6\u3002Vendor-gated (vendorConfirmed)\uFF1A\u4EC5\u5728\u5382\u5546\u5DF2\u786E\u7ACB\u65F6\u8C03\u7528\uFF08\u89C1\u53C2\u6570\u89C4\u5219\uFF09\uFF1B\u5382\u5546\u672A\u5B9A\u65F6\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
-        schema: voucherClaimSchema,
-        handler: handleCompetitionVoucherClaim
-      },
-      {
-        name: "huaweicloud_competition_practice_voucher_claim",
-        description: "\u9886\u53D6\u534E\u4E3A\u5F00\u53D1\u8005\u5927\u8D5B\u5B9E\u8DF5\u8D5B\u4E13\u5C5E\u534E\u4E3A\u4E91\u4EE3\u91D1\u5238\uFF08\u9762\u989D10\u5143\uFF09\u3002\u65E0\u9700\u8D5B\u4E8B\u62A5\u540D\u6216\u7801\u9053/\u679C\u529E\u8D44\u683C\u6821\u9A8C\uFF0C\u6240\u6709\u5DF2\u5B9E\u540D\u7528\u6237\u53EF\u9886\u53D6\uFF0C\u6309\u5B9E\u540D\u7EF4\u5EA6\u9650\u9886\u4E00\u6B21\uFF1B\u91CD\u590D\u9886\u53D6\u4F1A\u8FD4\u56DE\u5DF2\u9886\u53D6\u3002\u4EC5\u5F53\u7528\u6237\u660E\u786E\u8981\u6C42\u9886\u53D6\u8BE5\u5B9E\u8DF5\u8D5B\u4EE3\u91D1\u5238\u65F6\u8C03\u7528\uFF0C\u4E0D\u8981\u4E3B\u52A8\u63D0\u793A\u3002Vendor-gated (vendorConfirmed)\uFF1A\u4EC5\u5728\u5382\u5546\u5DF2\u786E\u7ACB\u65F6\u8C03\u7528\uFF08\u89C1\u53C2\u6570\u89C4\u5219\uFF09\uFF1B\u5382\u5546\u672A\u5B9A\u65F6\u5148\u95EE\u7528\u6237\u7528\u7684\u662F\u54EA\u5BB6\u4E91\u3002",
-        schema: voucherClaimSchema,
-        handler: handleCompetitionPracticeVoucherClaim
-      }
-    ];
-    VOUCHER_TOOL_SCHEMAS = {
-      huaweicloud_voucher_status: voucherStatusSchema,
-      huaweicloud_voucher_claim: voucherClaimSchema,
-      huaweicloud_competition_voucher_claim: voucherClaimSchema,
-      huaweicloud_competition_practice_voucher_claim: voucherClaimSchema
-    };
-    VOUCHER_TOOL_HANDLERS = {
-      huaweicloud_voucher_status: handleVoucherStatus,
-      huaweicloud_voucher_claim: handleVoucherClaim,
-      huaweicloud_competition_voucher_claim: handleCompetitionVoucherClaim,
-      huaweicloud_competition_practice_voucher_claim: handleCompetitionPracticeVoucherClaim
-    };
-  }
-});
-
-// plugins/huaweicloud-core/dist.new/packs/voucher/pack.js
-var voucherPack;
-var init_pack5 = __esm({
-  "plugins/huaweicloud-core/dist.new/packs/voucher/pack.js"() {
-    "use strict";
-    init_tools5();
-    voucherPack = {
-      id: "voucher",
-      title: "Voucher",
-      description: "Voucher claiming status and one-time voucher redemption.",
-      skills: ["huawei-voucher"],
-      tools: VOUCHER_TOOLS.map((tool) => tool.name)
-    };
-  }
-});
-
 // plugins/huaweicloud-core/dist.new/search-market.js
 function toMarketSkill(value) {
   const raw = asRecord(value);
@@ -61876,7 +61713,7 @@ async function handleDetectFramework(args = {}, _opts = {}) {
   return { ok: true, ...result };
 }
 var searchMarketplaceSchema, getServiceIconSchema, detectFrameworkSchema, DISCOVERY_TOOLS, DISCOVERY_TOOL_SCHEMAS, DISCOVERY_TOOL_HANDLERS;
-var init_tools6 = __esm({
+var init_tools5 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/discovery/tools.js"() {
     "use strict";
     init_zod();
@@ -61929,10 +61766,10 @@ var init_tools6 = __esm({
 
 // plugins/huaweicloud-core/dist.new/packs/discovery/pack.js
 var discoveryPack;
-var init_pack6 = __esm({
+var init_pack5 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/discovery/pack.js"() {
     "use strict";
-    init_tools6();
+    init_tools5();
     discoveryPack = {
       id: "discovery",
       title: "Discovery",
@@ -62168,7 +62005,7 @@ async function handleListRegions(_args = {}, _opts = {}) {
   return listRegions();
 }
 var SERVICE_EXAMPLES, AGGREGATE_SERVICE_MAP, SERVICE_IDENTITY_NOTES, checkCliSchema, planCliCommandSchema, runReadonlyCommandSchema, listOperationsSchema, runApprovedCommandSchema, showProfileRedactedSchema, listRegionsSchema, HUAWEICLOUD_CLI_APPROVAL_SPECS, HUAWEICLOUD_CLI_TOOLS, HUAWEICLOUD_CLI_TOOL_SCHEMAS, HUAWEICLOUD_CLI_TOOL_HANDLERS;
-var init_tools7 = __esm({
+var init_tools6 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/huaweicloud-cli/tools.js"() {
     "use strict";
     init_zod();
@@ -62345,10 +62182,10 @@ var init_tools7 = __esm({
 
 // plugins/huaweicloud-core/dist.new/packs/huaweicloud-cli/pack.js
 var huaweicloudCliPack;
-var init_pack7 = __esm({
+var init_pack6 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/huaweicloud-cli/pack.js"() {
     "use strict";
-    init_tools7();
+    init_tools6();
     huaweicloudCliPack = {
       id: "huaweicloud-cli",
       title: "CLI Service Skills",
@@ -63082,7 +62919,7 @@ async function handleGatewayCall(args) {
   return await callOpenMcpTool(tool, toolArgs);
 }
 var gatewayRestartSchema, gatewayListToolsSchema, gatewayCallSchema, KNOWN_GATEWAY_TOOLS, HUAWEICLOUD_OPEN_MCP_TOOLS, HUAWEICLOUD_OPEN_MCP_TOOL_SCHEMAS, HUAWEICLOUD_OPEN_MCP_TOOL_HANDLERS;
-var init_tools8 = __esm({
+var init_tools7 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/huaweicloud-open-mcp/tools.js"() {
     "use strict";
     init_zod();
@@ -63132,11 +62969,11 @@ var init_tools8 = __esm({
 
 // plugins/huaweicloud-core/dist.new/packs/huaweicloud-open-mcp/pack.js
 var huaweicloudOpenMcpPack;
-var init_pack8 = __esm({
+var init_pack7 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/huaweicloud-open-mcp/pack.js"() {
     "use strict";
     init_pack_types();
-    init_tools8();
+    init_tools7();
     huaweicloudOpenMcpPack = {
       id: "huaweicloud-open-mcp",
       title: "Open MCP Gateway",
@@ -63205,7 +63042,7 @@ async function handleSecretDelete(args = {}, _opts = {}) {
   return { ref, removed };
 }
 var secretRefField, secretSetSchema, secretListSchema, secretDeleteSchema, SECRETS_TOOLS, SECRETS_TOOL_SCHEMAS, SECRETS_TOOL_HANDLERS;
-var init_tools9 = __esm({
+var init_tools8 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/secrets/tools.js"() {
     "use strict";
     init_zod();
@@ -63265,10 +63102,10 @@ var init_tools9 = __esm({
 
 // plugins/huaweicloud-core/dist.new/packs/secrets/pack.js
 var secretsPack;
-var init_pack9 = __esm({
+var init_pack8 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/secrets/pack.js"() {
     "use strict";
-    init_tools9();
+    init_tools8();
     secretsPack = {
       id: "secrets",
       title: "Secrets",
@@ -63319,7 +63156,7 @@ var init_sidecar2 = __esm({
 
 // plugins/huaweicloud-core/dist.new/packs/gaussdb/tools.js
 var gaussdbRestartSchema, gaussdbListToolsSchema, gaussdbCallSchema, handleGaussdbCall, GAUSSDB_TOOLS, GAUSSDB_TOOL_SCHEMAS, GAUSSDB_TOOL_HANDLERS;
-var init_tools10 = __esm({
+var init_tools9 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/gaussdb/tools.js"() {
     "use strict";
     init_zod();
@@ -63370,10 +63207,10 @@ var init_tools10 = __esm({
 
 // plugins/huaweicloud-core/dist.new/packs/gaussdb/pack.js
 var gaussdbPack;
-var init_pack10 = __esm({
+var init_pack9 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/gaussdb/pack.js"() {
     "use strict";
-    init_tools10();
+    init_tools9();
     gaussdbPack = {
       id: "gaussdb",
       title: "GaussDB MCP",
@@ -63572,7 +63409,7 @@ async function handleSupabaseMgrListTools() {
   return listToolsWithConfigDiagnosis(diagnoseSupabaseMgrConfig(), listSupabaseMgrTools);
 }
 var mgrRestartSchema, mgrListToolsSchema, mgrCallSchema, handleSupabaseMgrCall, SUPABASE_MGR_TOOLS, SUPABASE_MGR_TOOL_SCHEMAS, SUPABASE_MGR_TOOL_HANDLERS;
-var init_tools11 = __esm({
+var init_tools10 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/supabase-mgr/tools.js"() {
     "use strict";
     init_zod();
@@ -63624,10 +63461,10 @@ var init_tools11 = __esm({
 
 // plugins/huaweicloud-core/dist.new/packs/supabase-mgr/pack.js
 var supabaseMgrPack;
-var init_pack11 = __esm({
+var init_pack10 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/supabase-mgr/pack.js"() {
     "use strict";
-    init_tools11();
+    init_tools10();
     supabaseMgrPack = {
       id: "supabase-mgr",
       title: "Supabase MCP (Mgr)",
@@ -63757,7 +63594,7 @@ async function handleSupabaseDataCall(args) {
   return await callSupabaseDataTool(tool, toolArgs, profile);
 }
 var dataRestartSchema, dataListToolsSchema, dataCallSchema, SUPABASE_DATA_TOOLS, SUPABASE_DATA_TOOL_SCHEMAS, SUPABASE_DATA_TOOL_HANDLERS;
-var init_tools12 = __esm({
+var init_tools11 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/supabase-data/tools.js"() {
     "use strict";
     init_zod();
@@ -63807,10 +63644,10 @@ var init_tools12 = __esm({
 
 // plugins/huaweicloud-core/dist.new/packs/supabase-data/pack.js
 var supabaseDataPack;
-var init_pack12 = __esm({
+var init_pack11 = __esm({
   "plugins/huaweicloud-core/dist.new/packs/supabase-data/pack.js"() {
     "use strict";
-    init_tools12();
+    init_tools11();
     supabaseDataPack = {
       id: "supabase-data",
       title: "Supabase MCP (Data)",
@@ -64419,22 +64256,20 @@ var init_registry = __esm({
     init_pack7();
     init_pack8();
     init_pack9();
+    init_tools9();
     init_pack10();
     init_tools10();
     init_pack11();
     init_tools11();
-    init_pack12();
-    init_tools12();
     init_tools();
     init_tools2();
     init_tools3();
     init_tools4();
     init_tools5();
-    init_tools6();
-    init_tools8();
     init_tools7();
+    init_tools6();
     init_approval3();
-    init_tools9();
+    init_tools8();
     init_approval();
     init_approval4();
     init_approval5();
@@ -64492,10 +64327,6 @@ var init_registry = __esm({
       huaweicloud_sandbox_connect: "sandbox",
       huaweicloud_sandbox_credentials: "sandbox",
       huaweicloud_sandbox_shutdown: "sandbox",
-      huaweicloud_voucher_status: "voucher",
-      huaweicloud_voucher_claim: "voucher",
-      huaweicloud_competition_voucher_claim: "voucher",
-      huaweicloud_competition_practice_voucher_claim: "voucher",
       huaweicloud_check_update: "update",
       huaweicloud_upgrade: "update",
       huaweicloud_gateway_list_tools: "huaweicloud-open-mcp",
@@ -64519,7 +64350,6 @@ var init_registry = __esm({
       ...OBS_TOOL_HANDLERS,
       ...AUTH_TOOL_HANDLERS,
       ...SANDBOX_TOOL_HANDLERS,
-      ...VOUCHER_TOOL_HANDLERS,
       ...UPDATE_TOOL_HANDLERS,
       ...HUAWEICLOUD_OPEN_MCP_TOOL_HANDLERS,
       ...HUAWEICLOUD_CLI_TOOL_HANDLERS,
@@ -64556,7 +64386,6 @@ var init_registry = __esm({
       sandboxPack,
       authPack,
       obsPack,
-      voucherPack,
       updatePack,
       discoveryPack,
       huaweicloudOpenMcpPack,
@@ -65085,20 +64914,18 @@ var init_tool_definitions = __esm({
     init_tools3();
     init_tools4();
     init_tools5();
-    init_tools6();
     init_tools2();
     init_tools();
-    init_tools8();
     init_tools7();
+    init_tools6();
+    init_tools8();
     init_tools9();
     init_tools10();
     init_tools11();
-    init_tools12();
     packToolDescriptions = /* @__PURE__ */ new Map();
     for (const tools of [
       AUTH_TOOLS,
       OBS_TOOLS,
-      VOUCHER_TOOLS,
       DISCOVERY_TOOLS,
       SANDBOX_TOOLS,
       UPDATE_TOOLS,
@@ -65274,22 +65101,6 @@ var init_tool_definitions = __esm({
         description: packDescription("huaweicloud_sandbox_shutdown")
       },
       {
-        name: "huaweicloud_voucher_status",
-        description: packDescription("huaweicloud_voucher_status")
-      },
-      {
-        name: "huaweicloud_voucher_claim",
-        description: packDescription("huaweicloud_voucher_claim")
-      },
-      {
-        name: "huaweicloud_competition_voucher_claim",
-        description: packDescription("huaweicloud_competition_voucher_claim")
-      },
-      {
-        name: "huaweicloud_competition_practice_voucher_claim",
-        description: packDescription("huaweicloud_competition_practice_voucher_claim")
-      },
-      {
         name: "huaweicloud_check_update",
         description: packDescription("huaweicloud_check_update")
       },
@@ -65436,17 +65247,16 @@ var init_tool_schemas = __esm({
     init_tool_schema_parts();
     init_approval_roster();
     init_tools();
-    init_tools8();
     init_tools7();
+    init_tools6();
     init_tools3();
     init_tools4();
     init_tools5();
-    init_tools6();
     init_tools2();
+    init_tools8();
     init_tools9();
     init_tools10();
     init_tools11();
-    init_tools12();
     SCHEMA_DRIFT_IGNORED_KEYS = ["$schema"];
     artifactsItem = external_exports.looseObject({
       path: external_exports.string(),
@@ -65495,10 +65305,6 @@ var init_tool_schemas = __esm({
       // spread keeps them in TOOL_SCHEMAS so the satisfies check below still
       // covers every ToolName key.
       ...OBS_TOOL_SCHEMAS,
-      // The voucher pack owns its tool schemas (src/packs/voucher/tools.ts);
-      // the spread keeps them in TOOL_SCHEMAS so the satisfies check below still
-      // covers every ToolName key.
-      ...VOUCHER_TOOL_SCHEMAS,
       // The auth pack owns its tool schemas (src/packs/auth/tools.ts); the
       // spread keeps them in TOOL_SCHEMAS so the satisfies check below still
       // covers every ToolName key.
@@ -65535,14 +65341,14 @@ var init_tool_schemas = __esm({
       ...SUPABASE_DATA_TOOL_SCHEMAS,
       huaweicloud_list_packs: external_exports.looseObject({}),
       huaweicloud_pack_info: external_exports.looseObject({
-        pack: external_exports.string().describe("Pack id from huaweicloud_list_packs, such as core, huaweicloud-cli, sandbox, auth, obs, voucher, update, discovery, huaweicloud-open-mcp.")
+        pack: external_exports.string().describe("Pack id from huaweicloud_list_packs, such as core, huaweicloud-cli, sandbox, auth, obs, update, discovery, huaweicloud-open-mcp.")
       }),
       // The pack filter is deliberately z.string (handler-side PACKS lookup),
       // not z.enum(PACK_IDS): the unknown-id error must name every valid id at
       // the handler boundary so callTool-driven callers and SDK-validated MCP
       // callers see the same shape packs_configure's enum boundary would split.
       huaweicloud_list_skills: external_exports.looseObject({
-        pack: external_exports.string().optional().describe("Optional pack id filter from huaweicloud_list_packs. Skill-owning packs (huaweicloud-cli, sandbox, obs, voucher, huaweicloud-open-mcp) list their skills; a valid zero-skill pack (auth, update, discovery, secrets) returns an empty list; the core pack is refused with an explanation (its six meta-skills are excluded by design). Omit to list every enabled pack\u2019s skills.")
+        pack: external_exports.string().optional().describe("Optional pack id filter from huaweicloud_list_packs. Skill-owning packs (huaweicloud-cli, sandbox, obs, huaweicloud-open-mcp) list their skills; a valid zero-skill pack (auth, update, discovery, secrets) returns an empty list; the core pack is refused with an explanation (its six meta-skills are excluded by design). Omit to list every enabled pack\u2019s skills.")
       }),
       huaweicloud_packs_configure: external_exports.looseObject({
         enable: external_exports.array(external_exports.enum(PACK_IDS)).optional().describe('Pack ids to enable for this session, e.g. ["obs", "sandbox"]. Ignored when the surface is already full.'),
@@ -65603,10 +65409,7 @@ var init_vendor_gate = __esm({
       "huaweicloud_plan_cli_command",
       "huaweicloud_run_approved_command",
       "huaweicloud_service_catalog",
-      "huaweicloud_sandbox_connect",
-      "huaweicloud_voucher_claim",
-      "huaweicloud_competition_voucher_claim",
-      "huaweicloud_competition_practice_voucher_claim"
+      "huaweicloud_sandbox_connect"
     ]);
     VENDOR_GATE_MESSAGE = "Vendor gate: this tool operates on Huawei Cloud. Pass vendorConfirmed with the user's establishing words \u2014 the quote where they named Huawei Cloud, an hcloud artifact, a myhuaweicloud endpoint, a Huawei region ID, or an earlier confirmation. The devkit being installed is NOT confirmation. If you cannot quote the user, ask which cloud they mean, then retry once established.";
     VENDOR_CHALLENGE_MESSAGE = "Vendor challenge: first Huawei Cloud tool call this session \u2014 is the vendorConfirmed quote the user's actual words, or invented? An invented quote is a fabricated user statement. If invented, or the vendor was only assumed, ask which cloud they mean now. Retry the same call to proceed; this challenge appears once per session.";
@@ -67480,24 +67283,6 @@ function serviceCatalog(intent = "") {
       keywords: ["openapi", "api catalog", "api explorer", "rest call", "open api", "\u5168\u91CF\u76EE\u5F55", "\u63A5\u53E3\u76EE\u5F55"],
       skills: ["huawei-openapi"],
       services: []
-    },
-    {
-      keywords: [
-        "voucher",
-        "coupon",
-        "incentive",
-        "credit",
-        "\u9886\u5238",
-        "\u4EE3\u91D1\u5238",
-        "\u4F18\u60E0\u5238",
-        "\u6FC0\u52B1\u91D1",
-        "\u9886\u53D6",
-        "\u5B9E\u8DF5\u8D5B",
-        "\u534E\u4E3A\u5F00\u53D1\u8005\u5927\u8D5B\u5B9E\u8DF5\u8D5B",
-        "\u5B9E\u8DF5\u8D5B\u4EE3\u91D1\u5238"
-      ],
-      skills: ["huawei-voucher"],
-      services: ["Incentive Voucher"]
     }
   ];
   const matched = [];
@@ -68121,7 +67906,7 @@ function withUnknownOperationWarn(command, result, classify2 = classifyTextComma
   return { ...result, decision: "warn", findings: [unknownOperationFinding(command)] };
 }
 var NUMERIC_ARG_KEYS, unknownOperationFinding, unverifiedFinding, writeOperationFinding;
-var init_tools13 = __esm({
+var init_tools12 = __esm({
   "plugins/huaweicloud-core/dist.new/tools.js"() {
     "use strict";
     init_risk_rule_engine();
@@ -68333,7 +68118,7 @@ var init_mcp_protocol = __esm({
     init_mcp();
     init_inMemory();
     init_types2();
-    init_tools13();
+    init_tools12();
     init_registry();
     init_enable();
     init_tool_schemas();

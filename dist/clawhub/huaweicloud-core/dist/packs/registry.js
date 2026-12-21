@@ -2,7 +2,6 @@ import { updatePack } from "./update/pack.js";
 import { sandboxPack } from "./sandbox/pack.js";
 import { authPack } from "./auth/pack.js";
 import { obsPack } from "./obs/pack.js";
-import { voucherPack } from "./voucher/pack.js";
 import { discoveryPack } from "./discovery/pack.js";
 import { huaweicloudCliPack } from "./huaweicloud-cli/pack.js";
 import { huaweicloudOpenMcpPack } from "./huaweicloud-open-mcp/pack.js";
@@ -17,7 +16,6 @@ import { UPDATE_TOOL_HANDLERS } from "./update/tools.js";
 import { SANDBOX_TOOL_HANDLERS } from "./sandbox/tools.js";
 import { AUTH_TOOL_HANDLERS } from "./auth/tools.js";
 import { OBS_TOOL_HANDLERS } from "./obs/tools.js";
-import { VOUCHER_TOOL_HANDLERS } from "./voucher/tools.js";
 import { DISCOVERY_TOOL_HANDLERS } from "./discovery/tools.js";
 import { HUAWEICLOUD_OPEN_MCP_TOOL_HANDLERS } from "./huaweicloud-open-mcp/tools.js";
 import { HUAWEICLOUD_CLI_TOOL_HANDLERS, HUAWEICLOUD_CLI_APPROVAL_SPECS } from "./huaweicloud-cli/tools.js";
@@ -85,10 +83,6 @@ export const PACK_OF = {
     huaweicloud_sandbox_connect: 'sandbox',
     huaweicloud_sandbox_credentials: 'sandbox',
     huaweicloud_sandbox_shutdown: 'sandbox',
-    huaweicloud_voucher_status: 'voucher',
-    huaweicloud_voucher_claim: 'voucher',
-    huaweicloud_competition_voucher_claim: 'voucher',
-    huaweicloud_competition_practice_voucher_claim: 'voucher',
     huaweicloud_check_update: 'update',
     huaweicloud_upgrade: 'update',
     huaweicloud_gateway_list_tools: 'huaweicloud-open-mcp',
@@ -107,9 +101,9 @@ export const PACK_OF = {
     huaweicloud_supabase_data_call: 'supabase-data',
     huaweicloud_supabase_data_restart: 'supabase-data',
 };
-// Central pack dispatch table: the nine per-pack handler maps merged once
-// (DISCOVERY, OBS, AUTH, SANDBOX, VOUCHER, UPDATE, OPENAPI, HUAWEICLOUD_CLI,
-// SECRETS).
+// Central pack dispatch table: the per-pack handler maps merged once
+// (DISCOVERY, OBS, AUTH, SANDBOX, UPDATE, OPENAPI, HUAWEICLOUD_CLI, SECRETS,
+// GAUSSDB, SUPABASE-MGR, SUPABASE-DATA).
 // The satisfies check closes the loop at compile time — a pack tool that
 // exists in PACK_OF but has no merged handler entry (missing from a pack's
 // X_TOOL_HANDLERS, or a whole pack's spread forgotten here) fails the build
@@ -120,7 +114,6 @@ export const PACK_TOOL_HANDLERS = {
     ...OBS_TOOL_HANDLERS,
     ...AUTH_TOOL_HANDLERS,
     ...SANDBOX_TOOL_HANDLERS,
-    ...VOUCHER_TOOL_HANDLERS,
     ...UPDATE_TOOL_HANDLERS,
     ...HUAWEICLOUD_OPEN_MCP_TOOL_HANDLERS,
     ...HUAWEICLOUD_CLI_TOOL_HANDLERS,
@@ -175,7 +168,6 @@ export const PACKS = [
     sandboxPack,
     authPack,
     obsPack,
-    voucherPack,
     updatePack,
     discoveryPack,
     huaweicloudOpenMcpPack,
